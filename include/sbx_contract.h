@@ -30,9 +30,9 @@ extern "C" {
 
 /*
  * Guarantees: properties the worker cannot violate, each enforced by a
- * named mechanism. A bit is reported effective only when that mechanism is
- * installed, never because it was asked for. Bits are only ever added; a
- * bit's meaning never changes.
+ * named mechanism. A dry run predicts those bits from the proposed options.
+ * Only a successful checked lockdown reports the bits as installed. Bits
+ * are only ever added; a bit's meaning never changes.
  */
 #define SBX_G_CONFINED_BEFORE_CODE  (1ull << 0)  /* no worker instruction runs before enforcement */
 #define SBX_G_FS_MEDIATED           (1ull << 1)  /* every path operation is decided by the broker */
@@ -89,17 +89,24 @@ struct sbx_requirements {
     uint64_t forbidden; /* SBX_R_*: the launch fails if any of these would remain */
 };
 
+/* A report's evidence stage. Unknown or unrecognized values attest nothing. */
+#define SBX_REPORT_UNKNOWN              0u
+#define SBX_REPORT_PLANNED              1u  /* negotiation only, including policy refusal */
+#define SBX_REPORT_APPLIED              2u  /* checked lockdown returned success */
+#define SBX_REPORT_INSTALL_FAILED       3u  /* checked lockdown tried and returned an error */
+
 struct sbx_report {
     uint32_t size;             /* set by the caller to sizeof(struct sbx_report) */
-    uint64_t effective;        /* SBX_G_* that this policy and options install */
+    uint64_t effective;        /* planned or applied SBX_G_*, according to stage; zero on installation error */
     uint64_t unavailable;      /* SBX_G_* asked for (required or preferred) that are not effective */
-    uint64_t residual;         /* SBX_R_* that remain */
+    uint64_t residual;         /* SBX_R_* from the proposal; it does not describe a failed installation */
     uint64_t blocking;         /* SBX_G_* the options themselves rule out (e.g. SBX_LOCK_SOCKETS rules out SBX_G_NET_NONE) */
     char backend[32];          /* the backend's name, e.g. "linux-seccomp-broker" */
     uint32_t backend_version;  /* SBX_VERSION_MAJOR<<16 | MINOR<<8 | PATCH */
     uint8_t policy_digest[32]; /* SHA-256 over the canonical flags, rules and requirements */
     int launch_result;         /* 0, or the negative errno the (attempted) launch failed with */
     char reason[128];          /* the first unmet requirement or forbidden residual, in words */
+    uint32_t stage;            /* SBX_REPORT_*; initialize to UNKNOWN before calling older libraries */
 };
 
 /*
@@ -108,7 +115,8 @@ struct sbx_report {
  * options points to a struct sbx_lockdown_options on Linux and Android.
  * Returns 0 when every required guarantee would hold and no forbidden
  * residual would remain, -EPERM when not (report->reason says which), or
- * another negative errno for a malformed argument.
+ * another negative errno for a malformed argument. A filled report here
+ * always has stage PLANNED. Callers must not use it to attest confinement.
  */
 int sbx_negotiate(const struct sbx_policy *policy, const void *options, const struct sbx_requirements *requirements,
                   struct sbx_report *report);
@@ -119,9 +127,11 @@ int sbx_negotiate(const struct sbx_policy *policy, const void *options, const st
  * guarantee would be missing or a forbidden residual would remain, it
  * returns -EPERM and installs nothing, so the caller must not run
  * untrusted code. Otherwise it locks down and fills *report with what was
- * installed. requirements may be NULL (no requirement), and report may be
- * NULL (no report). sbx_lockdown() is unchanged and equivalent to this
- * with no requirements and no report.
+ * installed. An installation error leaves no attested guarantees and does
+ * not establish whether the process was partially changed. The caller
+ * must stop rather than run untrusted code. requirements may be NULL (no
+ * requirement), and report may be NULL (no report). sbx_lockdown() is
+ * unchanged and equivalent to this with no requirements and no report.
  */
 int sbx_lockdown_checked(int broker_fd, const struct sbx_lockdown_options *options,
                          const struct sbx_requirements *requirements, struct sbx_report *report);

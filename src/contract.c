@@ -7,8 +7,8 @@
  *
  * Every guarantee bit here is derived from the lockdown flags and options
  * as the filter (src/lockdown.c) and broker (src/broker.c) actually build
- * them. A bit is set only when the mechanism is installed; an unknown is
- * never reported as a guarantee. The mapping is the capability matrix in
+ * them. Negotiation predicts those bits; checked lockdown records whether
+ * installation succeeded. The mapping is the capability matrix in
  * docs/review/phase0-architecture.md.
  *
  * Copyright (C) 2026 the sandbox authors. GPL-3.0-or-later.
@@ -184,9 +184,17 @@ static void name_bit(uint64_t bit, int residual, char *out, size_t cap) {
 
 static uint64_t lowest(uint64_t set) { return set & ~(set - 1); }
 
+/* Old callers supply only the prefix ending at reason. */
+static void report_stage(struct sbx_report *report, uint32_t stage) {
+    if (report->size >= offsetof(struct sbx_report, stage) + sizeof(report->stage))
+        report->stage = stage;
+}
+
 int sbx_negotiate(const struct sbx_policy *policy, const void *options, const struct sbx_requirements *requirements,
                   struct sbx_report *report) {
-    if (!options || !report || report->size < sizeof(*report)) return -EINVAL;
+    if (!report || report->size < offsetof(struct sbx_report, stage)) return -EINVAL;
+    report_stage(report, SBX_REPORT_UNKNOWN);
+    if (!options) return -EINVAL;
     if (requirements && requirements->size < sizeof(*requirements)) return -EINVAL;
     const struct sbx_lockdown_options *o = options;
     unsigned f = o->flags;
@@ -246,6 +254,7 @@ int sbx_negotiate(const struct sbx_policy *policy, const void *options, const st
         (uint32_t) SBX_VERSION_MAJOR << 16 | (uint32_t) SBX_VERSION_MINOR << 8 | (uint32_t) SBX_VERSION_PATCH;
     digest(policy, o, report->policy_digest);
     report->reason[0] = '\0';
+    report_stage(report, SBX_REPORT_PLANNED);
 
     uint64_t required = requirements ? requirements->required : 0;
     uint64_t preferred = requirements ? requirements->preferred : 0;
@@ -287,5 +296,12 @@ int sbx_lockdown_checked(int broker_fd, const struct sbx_lockdown_options *optio
     if (negotiated != 0) return negotiated;  /* a required guarantee is missing; nothing installed */
     int result = sbx_lockdown(broker_fd, o);
     r->launch_result = result;
+    if (result == 0) {
+        report_stage(r, SBX_REPORT_APPLIED);
+    } else {
+        r->effective = 0;
+        r->unavailable = requirements ? (requirements->required | requirements->preferred) : 0;
+        report_stage(r, SBX_REPORT_INSTALL_FAILED);
+    }
     return result;
 }

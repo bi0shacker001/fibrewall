@@ -2236,9 +2236,13 @@ additive; `sbx_lockdown` and the rest are unchanged.
 
 A consumer fills `struct sbx_requirements` with `required`, `preferred`
 and `forbidden` bit sets, and reads back `struct sbx_report`:
-- `effective`: the `SBX_G_*` guarantees the chosen flags and options
-  install, each derived from what the filter and broker actually build,
-  never from what was asked;
+- `stage`: `PLANNED` for negotiation, `APPLIED` after a successful checked
+  lockdown, or `INSTALL_FAILED` after a lockdown error. Zero-initialize
+  the report before calling so a library that predates this field leaves
+  it `UNKNOWN`.
+- `effective`: the `SBX_G_*` guarantees predicted by negotiation or
+  installed by a successful checked lockdown, according to `stage`.
+  After a failed installation the mask is empty;
 - `blocking`: guarantees the options themselves rule out (for example
   `SBX_LOCK_SOCKETS` rules out `SBX_G_NET_NONE`; no-IPC is always ruled
   out here, since `socketpair` and shared memory are always allowed);
@@ -2253,8 +2257,10 @@ and `forbidden` bit sets, and reads back `struct sbx_report`:
 `sbx_negotiate` is a dry run: it fills the report and returns `-EPERM`
 (with a one-line `reason`) when a required guarantee would be missing or a
 forbidden residual would remain, without touching the process.
-`sbx_lockdown_checked` negotiates first and installs nothing on `-EPERM`,
-so a failed requirement never leaves a half-confined process. Called on
+`sbx_lockdown_checked` negotiates first and does not attempt installation
+when negotiation fails. Treat any installation error as a failed
+confinement attempt. No untrusted code may run, even if some setup already
+changed the current process. Called on
 the confined side, the digest covers the flags and options only; the
 broker's rules live in another process, so a host that wants them in the
 digest calls `sbx_negotiate` with the policy on the broker side.
