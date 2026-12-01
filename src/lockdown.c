@@ -2927,7 +2927,7 @@ int sbx_lockdown(int broker_fd, const struct sbx_lockdown_options *options) {
         struct rlimit limit;
         long top = getrlimit(RLIMIT_NOFILE, &limit) == 0 ? (long) (limit.rlim_cur > (1u << 20) ? (1u << 20) : limit.rlim_cur) : 0;
         for (unsigned i = 0; i < options->limit_count; i++) {
-            if (options->limits[i].resource == RLIMIT_NOFILE && (long) options->limits[i].value < top) {
+            if (options->limits[i].resource == RLIMIT_NOFILE && options->limits[i].value < (unsigned long) top) {
                 top = (long) options->limits[i].value;
             }
         }

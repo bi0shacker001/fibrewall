@@ -175,10 +175,10 @@ static void name_bit(uint64_t bit, int residual, char *out, size_t cap) {
         case SBX_G_IDENTITY_LEAST: n = "the least-privileged identity (the host supplies it)"; break;
         case SBX_G_IDENTITY_PER_INSTANCE: n = "a per-instance identity (the host supplies it)"; break;
         case SBX_G_NO_DEVICES: n = "no device descriptors (lockdown does not verify inherited descriptors)"; break;
-        case SBX_G_LIMIT_MEMORY: n = "a memory limit (set it on the spawn, not the lockdown)"; break;
-        case SBX_G_LIMIT_CPU: n = "a CPU limit (not yet built)"; break;
-        case SBX_G_LIMIT_PROCESSES: n = "a process limit (set it on the spawn)"; break;
-        case SBX_G_LIMIT_FILES: n = "a descriptor limit (set it on the spawn)"; break;
+        case SBX_G_LIMIT_MEMORY: n = "a verified memory limit"; break;
+        case SBX_G_LIMIT_CPU: n = "a verified CPU limit"; break;
+        case SBX_G_LIMIT_PROCESSES: n = "a verified process limit"; break;
+        case SBX_G_LIMIT_FILES: n = "a verified descriptor limit"; break;
         case SBX_G_BROKER_BUDGET: n = "a broker budget (not yet built)"; break;
         case SBX_G_NOT_LEARNING: n = "enforcing, not learning (SBX_LOCK_LEARN is set)"; break;
         case SBX_G_NO_TRACE_CONTENT: n = "diagnostics without content (not guaranteed)"; break;
@@ -276,7 +276,8 @@ int sbx_negotiate(const struct sbx_policy *policy, const void *options, const st
     /* IPC can never be none on this backend: socketpair and shared memory are always allowed (A-08, A-24). */
     block |= SBX_G_IPC_NONE;
 
-    /* Not installed by a lockdown: identity, limits, teardown, broker budget, before-code, no-preopened. */
+    /* Lockdown does not attest identity, resource-limit enforcement, teardown,
+     * broker budget, before-code confinement, or the descriptor inventory. */
     resid |= SBX_R_HOST_UID | SBX_R_INHERITED_HANDLES | SBX_R_KERNEL_SURFACE;
 #ifdef __ANDROID__
     resid |= SBX_R_HOST_SELINUX_DOMAIN;
