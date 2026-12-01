@@ -110,14 +110,15 @@ static void sha256_final(struct sha256 *s, unsigned char out[32]) {
 /* The socket flags: any of them means the process can make some socket. */
 #define NET_FLAGS (SBX_LOCK_LOG_SOCKET | SBX_LOCK_INET | SBX_LOCK_NET_BROKERED | SBX_LOCK_SOCKETS)
 
-static void digest(const struct sbx_policy *policy, const struct sbx_lockdown_options *o, unsigned char out[32]) {
+static int digest(const struct sbx_policy *policy, const struct sbx_lockdown_options *o, unsigned char out[32]) {
     struct sha256 s;
     sha256_init(&s);
     uint32_t flags = o->flags;
     sha256_update(&s, &flags, sizeof(flags));
-    size_t len = 0;
-    unsigned char *image = sbx_policy_serialize(policy, &len);
-    if (image) {
+    if (policy) {
+        size_t len;
+        unsigned char *image = sbx_policy_serialize(policy, &len);
+        if (!image) return -ENOMEM;
         sha256_update(&s, image, len);
         free(image);
     }
@@ -130,6 +131,7 @@ static void digest(const struct sbx_policy *policy, const struct sbx_lockdown_op
     for (unsigned i = 0; i < o->claim_count; i++)
         if (o->claims && o->claims[i]) sha256_update(&s, o->claims[i], strlen(o->claims[i]) + 1);
     sha256_final(&s, out);
+    return 0;
 }
 
 static void name_bit(uint64_t bit, int residual, char *out, size_t cap) {
@@ -209,6 +211,12 @@ int sbx_negotiate(const struct sbx_policy *policy, const void *options, const st
         snprintf(report->reason, sizeof(report->reason), "invalid confinement options or requirements");
         return -EINVAL;
     }
+    int digest_result = digest(policy, o, report->policy_digest);
+    if (digest_result != 0) {
+        report->launch_result = digest_result;
+        snprintf(report->reason, sizeof(report->reason), "could not generate the policy digest");
+        return digest_result;
+    }
     unsigned f = o->flags;
 
     uint64_t eff = 0, resid = 0, block = 0;
@@ -266,8 +274,6 @@ int sbx_negotiate(const struct sbx_policy *policy, const void *options, const st
 #endif
     report->backend_version =
         (uint32_t) SBX_VERSION_MAJOR << 16 | (uint32_t) SBX_VERSION_MINOR << 8 | (uint32_t) SBX_VERSION_PATCH;
-    digest(policy, o, report->policy_digest);
-    report->reason[0] = '\0';
     report_stage(report, SBX_REPORT_PLANNED);
 
     uint64_t required = requirements ? requirements->required : 0;
