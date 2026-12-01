@@ -103,7 +103,7 @@ struct sbx_report {
     uint64_t blocking;         /* SBX_G_* the options themselves rule out (e.g. SBX_LOCK_SOCKETS rules out SBX_G_NET_NONE) */
     char backend[32];          /* the backend's name, e.g. "linux-seccomp-broker" */
     uint32_t backend_version;  /* SBX_VERSION_MAJOR<<16 | MINOR<<8 | PATCH */
-    uint8_t policy_digest[32]; /* SHA-256 over the policy image, flags and selected lockdown options */
+    uint8_t policy_digest[32]; /* SHA-256 over the policy image, flags and selected options. May change with the backend or library version. */
     int launch_result;         /* 0, or the negative errno the (attempted) launch failed with */
     char reason[128];          /* the first unmet requirement or forbidden residual, in words */
     uint32_t stage;            /* SBX_REPORT_*; initialize to UNKNOWN before calling older libraries */

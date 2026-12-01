@@ -113,23 +113,34 @@ static void sha256_final(struct sha256 *s, unsigned char out[32]) {
 static int digest(const struct sbx_policy *policy, const struct sbx_lockdown_options *o, unsigned char out[32]) {
     struct sha256 s;
     sha256_init(&s);
+    static const char format[] = "fibrewall-policy-v2";
+    sha256_update(&s, format, sizeof(format));
     uint32_t flags = o->flags;
     sha256_update(&s, &flags, sizeof(flags));
+    uint8_t has_policy = policy != NULL;
+    sha256_update(&s, &has_policy, sizeof(has_policy));
     if (policy) {
         size_t len;
         unsigned char *image = sbx_policy_serialize(policy, &len);
         if (!image) return -ENOMEM;
+        uint64_t image_size = len;
+        sha256_update(&s, &image_size, sizeof(image_size));
         sha256_update(&s, image, len);
         free(image);
     }
     /* Options that shape what the worker holds: own-opened devices, sealed fds, passthrough claims. */
-    for (unsigned i = 0; i < o->own_open_count; i++)
-        if (o->own_opens && o->own_opens[i]) sha256_update(&s, o->own_opens[i], strlen(o->own_opens[i]) + 1);
+    sha256_update(&s, &o->own_open_count, sizeof(o->own_open_count));
+    for (unsigned i = 0; i < o->own_open_count; i++) {
+        const char *path = o->own_opens[i] ? o->own_opens[i] : "";
+        sha256_update(&s, path, strlen(path) + 1);
+    }
     sha256_update(&s, &o->sealed_count, sizeof(o->sealed_count));
+    if (o->sealed_count) sha256_update(&s, o->sealed_fds, sizeof(*o->sealed_fds) * o->sealed_count);
     sha256_update(&s, &o->ioctl_allow_count, sizeof(o->ioctl_allow_count));
     if (o->ioctl_allow && o->ioctl_allow_count) sha256_update(&s, o->ioctl_allow, sizeof(uint32_t) * o->ioctl_allow_count);
+    sha256_update(&s, &o->claim_count, sizeof(o->claim_count));
     for (unsigned i = 0; i < o->claim_count; i++)
-        if (o->claims && o->claims[i]) sha256_update(&s, o->claims[i], strlen(o->claims[i]) + 1);
+        sha256_update(&s, o->claims[i], strlen(o->claims[i]) + 1);
     sha256_final(&s, out);
     return 0;
 }
