@@ -37,6 +37,10 @@ static int contract_check(void) {
     req.required = 0;
     req.forbidden = SBX_R_HOST_UID;
     EXPECT(sbx_negotiate(NULL, &base, &req, &r) == -EPERM, "contract: forbidding the host uid fails a same-uid lockdown");
+    req.forbidden = UINT64_C(1) << 63;
+    EXPECT(sbx_negotiate(NULL, &base, &req, &r) == -EPERM &&
+               strstr(r.reason, "unknown forbidden residual"),
+           "contract: a backend cannot silently accept a forbidden residual it does not recognize");
 
     struct sbx_lockdown_options inet = {.flags = SBX_LOCK_INET};
     memset(&req, 0, sizeof(req));

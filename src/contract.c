@@ -184,6 +184,12 @@ static void name_bit(uint64_t bit, int residual, char *out, size_t cap) {
 
 static uint64_t lowest(uint64_t set) { return set & ~(set - 1); }
 
+/* This backend can interpret only the residual vocabulary it was built with. */
+static const uint64_t known_residuals =
+    SBX_R_HOST_UID | SBX_R_HOST_SELINUX_DOMAIN | SBX_R_BINDER | SBX_R_GPU |
+    SBX_R_INHERITED_HANDLES | SBX_R_UID_SOCKETS | SBX_R_UID_SIGNALS | SBX_R_NETWORK_ANY |
+    SBX_R_SHARED_PRINCIPAL | SBX_R_PERSISTENT_GRANTS | SBX_R_KERNEL_SURFACE;
+
 /* Old callers supply only the prefix ending at reason. */
 static void report_stage(struct sbx_report *report, uint32_t stage) {
     if (report->size >= offsetof(struct sbx_report, stage) + sizeof(report->stage))
@@ -264,6 +270,11 @@ int sbx_negotiate(const struct sbx_policy *policy, const void *options, const st
 
     uint64_t missing = required & ~eff;
     uint64_t hit = forbidden & resid;
+    if (forbidden & ~known_residuals) {
+        snprintf(report->reason, sizeof(report->reason), "cannot evaluate an unknown forbidden residual");
+        report->launch_result = -EPERM;
+        return -EPERM;
+    }
     if (missing) {
         name_bit(lowest(missing), 0, report->reason, sizeof(report->reason));
         report->launch_result = -EPERM;

@@ -86,7 +86,7 @@ struct sbx_requirements {
     uint32_t size;      /* sizeof(struct sbx_requirements); fields are only ever appended */
     uint64_t required;  /* SBX_G_*: the launch fails, before any worker code, unless every one is effective */
     uint64_t preferred; /* SBX_G_*: reported either way; does not fail the launch */
-    uint64_t forbidden; /* SBX_R_*: the launch fails if any of these would remain */
+    uint64_t forbidden; /* SBX_R_*: the launch fails if any would remain or the backend cannot interpret them */
 };
 
 /* A report's evidence stage. Unknown or unrecognized values attest nothing. */
@@ -114,8 +114,9 @@ struct sbx_report {
  * this backend, filled into *report, without starting or locking anything.
  * options points to a struct sbx_lockdown_options on Linux and Android.
  * Returns 0 when every required guarantee would hold and no forbidden
- * residual would remain, -EPERM when not (report->reason says which), or
- * another negative errno for a malformed argument. A filled report here
+ * residual would remain, -EPERM when not or when a forbidden residual is
+ * unknown (report->reason says why), or another negative errno for a
+ * malformed argument. A filled report here
  * always has stage PLANNED. Callers must not use it to attest confinement.
  */
 int sbx_negotiate(const struct sbx_policy *policy, const void *options, const struct sbx_requirements *requirements,

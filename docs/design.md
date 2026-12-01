@@ -2256,7 +2256,10 @@ and `forbidden` bit sets, and reads back `struct sbx_report`:
 
 `sbx_negotiate` is a dry run: it fills the report and returns `-EPERM`
 (with a one-line `reason`) when a required guarantee would be missing or a
-forbidden residual would remain, without touching the process.
+forbidden residual would remain, without touching the process. An unknown
+forbidden bit also returns `-EPERM`. An older backend cannot establish the
+absence of an authority it cannot interpret. Unknown required bits remain
+unavailable, and unknown preferred bits do not prevent negotiation.
 `sbx_lockdown_checked` negotiates first and does not attempt installation
 when negotiation fails. Treat any installation error as a failed
 confinement attempt. No untrusted code may run, even if some setup already
