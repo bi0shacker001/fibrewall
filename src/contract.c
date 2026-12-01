@@ -199,10 +199,16 @@ static void report_stage(struct sbx_report *report, uint32_t stage) {
 int sbx_negotiate(const struct sbx_policy *policy, const void *options, const struct sbx_requirements *requirements,
                   struct sbx_report *report) {
     if (!report || report->size < offsetof(struct sbx_report, stage)) return -EINVAL;
+    memset((unsigned char *)report + sizeof(report->size), 0,
+           offsetof(struct sbx_report, stage) - sizeof(report->size));
     report_stage(report, SBX_REPORT_UNKNOWN);
-    if (!options) return -EINVAL;
-    if (requirements && requirements->size < sizeof(*requirements)) return -EINVAL;
     const struct sbx_lockdown_options *o = options;
+    if (!o || (requirements && requirements->size < sizeof(*requirements))
+            || sbx_validate_lockdown_options(-1, o, 1) != 0) {
+        report->launch_result = -EINVAL;
+        snprintf(report->reason, sizeof(report->reason), "invalid confinement options or requirements");
+        return -EINVAL;
+    }
     unsigned f = o->flags;
 
     uint64_t eff = 0, resid = 0, block = 0;

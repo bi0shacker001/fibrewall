@@ -13,6 +13,10 @@
  */
 #define SBX_EXEC_PROBE 0x53425845
 
+struct sbx_lockdown_options;
+/* A dry run validates option shape without a live broker descriptor. */
+int sbx_validate_lockdown_options(int broker_fd, const struct sbx_lockdown_options *options, int dry_run);
+
 /*
  * Takes over an SBX_LOCK_EXEC lockdown in an image sbx-exec started: the
  * filter is the one the exec kept, and broker_fd, cwd_fd and helper_fd are

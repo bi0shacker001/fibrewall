@@ -116,8 +116,9 @@ struct sbx_report {
  * Returns 0 when every required guarantee would hold and no forbidden
  * residual would remain, -EPERM when not or when a forbidden residual is
  * unknown (report->reason says why), or another negative errno for a
- * malformed argument. A filled report here
- * always has stage PLANNED. Callers must not use it to attest confinement.
+ * malformed argument. Malformed options or requirements leave stage UNKNOWN
+ * and no effective guarantees. A valid proposal has stage PLANNED.
+ * Callers must not use it to attest confinement.
  */
 int sbx_negotiate(const struct sbx_policy *policy, const void *options, const struct sbx_requirements *requirements,
                   struct sbx_report *report);

@@ -2839,7 +2839,7 @@ static int apply_limits(const struct sbx_lockdown_options *options) {
  * Every combination of flags and options sbx_lockdown refuses, in one place
  * (#767): 0, -EINVAL or -EBADF. Nothing is installed when this fails.
  */
-static int validate_options(int broker_fd, const struct sbx_lockdown_options *options) {
+int sbx_validate_lockdown_options(int broker_fd, const struct sbx_lockdown_options *options, int dry_run) {
     int unbrokered = (options->flags & SBX_LOCK_UNBROKERED) != 0;
     int pass = (options->flags & SBX_LOCK_PASSTHROUGH) != 0;
     if (unbrokered && pass) return -EINVAL;
@@ -2871,7 +2871,7 @@ static int validate_options(int broker_fd, const struct sbx_lockdown_options *op
                  options->child_library[0] != '/' || strnlen(options->child_library, SBX_PATH_MAX) == SBX_PATH_MAX)) {
         return -EINVAL;
     }
-    if (!unbrokered && broker_fd < 0) return -EBADF;
+    if (!dry_run && !unbrokered && broker_fd < 0) return -EBADF;
     if (options->claim_count > SBX_CLAIMS_MAX || (options->claim_count && !options->claims)) return -EINVAL;
     for (unsigned k = 0; k < options->claim_count; k++) {
         const char *claim = options->claims[k];
@@ -2882,7 +2882,8 @@ static int validate_options(int broker_fd, const struct sbx_lockdown_options *op
     if (options->limit_count > SBX_LIMITS_MAX || (options->limit_count && !options->limits)) return -EINVAL;
     if (options->ioctl_allow_count > SBX_IOCTL_ALLOW_MAX || (options->ioctl_allow_count && !options->ioctl_allow)) return -EINVAL;
     for (unsigned k = 0; k < options->sealed_count; k++) {
-        if (options->sealed_fds[k] < 0 || (!unbrokered && options->sealed_fds[k] == broker_fd)) return -EINVAL;
+        if (options->sealed_fds[k] < 0 || (!dry_run && !unbrokered && options->sealed_fds[k] == broker_fd))
+            return -EINVAL;
     }
     return 0;
 }
@@ -2891,7 +2892,7 @@ int sbx_lockdown(int broker_fd, const struct sbx_lockdown_options *options) {
     if (locked) return -EALREADY;
     struct sbx_lockdown_options none = {.flags = 0};
     if (!options) options = &none;
-    int invalid = validate_options(broker_fd, options);
+    int invalid = sbx_validate_lockdown_options(broker_fd, options, 0);
     if (invalid != 0) return invalid;
     int unbrokered = (options->flags & SBX_LOCK_UNBROKERED) != 0;
     int pass = (options->flags & SBX_LOCK_PASSTHROUGH) != 0;
