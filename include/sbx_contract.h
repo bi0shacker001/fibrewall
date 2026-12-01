@@ -109,6 +109,7 @@ struct sbx_report {
     uint32_t stage;            /* SBX_REPORT_*; initialize to UNKNOWN before calling older libraries */
 };
 
+#ifndef _WIN32
 /*
  * A dry run: what a launch with these options and policy would enforce on
  * this backend, filled into *report, without starting or locking anything.
@@ -123,7 +124,6 @@ struct sbx_report {
 int sbx_negotiate(const struct sbx_policy *policy, const void *options, const struct sbx_requirements *requirements,
                   struct sbx_report *report);
 
-#ifndef _WIN32
 /*
  * sbx_lockdown with a contract. It first negotiates: if a required
  * guarantee would be missing or a forbidden residual would remain, it
