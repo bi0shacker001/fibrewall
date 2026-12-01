@@ -105,7 +105,7 @@ struct sbx_report {
     uint32_t backend_version;  /* SBX_VERSION_MAJOR<<16 | MINOR<<8 | PATCH */
     uint8_t policy_digest[32]; /* SHA-256 over the policy image, flags and selected options. May change with the backend or library version. */
     int launch_result;         /* 0, or the negative errno the (attempted) launch failed with */
-    char reason[128];          /* the first unmet requirement or forbidden residual, in words */
+    char reason[128];          /* why negotiation or installation failed, in words */
     uint32_t stage;            /* SBX_REPORT_*; initialize to UNKNOWN before calling older libraries */
 };
 

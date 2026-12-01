@@ -345,6 +345,7 @@ int sbx_lockdown_checked(int broker_fd, const struct sbx_lockdown_options *optio
     } else {
         r->effective = 0;
         r->unavailable = requirements ? (requirements->required | requirements->preferred) : 0;
+        snprintf(r->reason, sizeof(r->reason), "could not install confinement (errno %d)", -result);
         report_stage(r, SBX_REPORT_INSTALL_FAILED);
     }
     return result;
