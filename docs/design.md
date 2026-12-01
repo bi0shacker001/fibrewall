@@ -2272,6 +2272,10 @@ path, brokered IPC, tree teardown) are never reported effective; a strict
 consumer that requires them is refused, which is the point. The Windows
 backend's report is a later change; the bits are the shared vocabulary.
 
+The lockdown report cannot attest `SBX_G_NO_DEVICES`. Even with an empty
+own-open list, the worker may inherit device descriptors. A caller that
+requires device absence is refused.
+
 ## What it does not stop
 
 - **Anything on a descriptor the process already holds.** It runs with the

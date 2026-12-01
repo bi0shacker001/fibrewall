@@ -18,8 +18,7 @@ static int contract_check(void) {
     memset(&r, 0, sizeof(r));
     r.size = sizeof(r);
     EXPECT(sbx_negotiate(NULL, &base, NULL, &r) == 0, "contract: a plain lockdown negotiates");
-    uint64_t want = SBX_G_FS_MEDIATED | SBX_G_NET_NONE | SBX_G_SIGNALS_SELF | SBX_G_EXEC_NONE | SBX_G_NOT_LEARNING |
-                    SBX_G_NO_DEVICES;
+    uint64_t want = SBX_G_FS_MEDIATED | SBX_G_NET_NONE | SBX_G_SIGNALS_SELF | SBX_G_EXEC_NONE | SBX_G_NOT_LEARNING;
     EXPECT((r.effective & want) == want, "contract: a plain lockdown's guarantees are effective");
     EXPECT(r.blocking & SBX_G_IPC_NONE, "contract: IPC-none is ruled out on this backend");
     EXPECT((r.residual & (SBX_R_HOST_UID | SBX_R_KERNEL_SURFACE)) == (SBX_R_HOST_UID | SBX_R_KERNEL_SURFACE),
@@ -32,6 +31,9 @@ static int contract_check(void) {
     EXPECT(sbx_negotiate(NULL, &base, &req, &r) == 0, "contract: requiring no-network is met by a plain lockdown");
     req.required = SBX_G_IPC_NONE;
     EXPECT(sbx_negotiate(NULL, &base, &req, &r) == -EPERM && r.reason[0], "contract: requiring no-IPC fails, with a reason");
+    req.required = SBX_G_NO_DEVICES;
+    EXPECT(sbx_negotiate(NULL, &base, &req, &r) == -EPERM && (r.unavailable & SBX_G_NO_DEVICES),
+           "contract: an empty own-open list cannot prove device descriptors are absent");
     req.required = 0;
     req.forbidden = SBX_R_HOST_UID;
     EXPECT(sbx_negotiate(NULL, &base, &req, &r) == -EPERM, "contract: forbidding the host uid fails a same-uid lockdown");

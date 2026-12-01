@@ -151,7 +151,7 @@ static void name_bit(uint64_t bit, int residual, char *out, size_t cap) {
         case SBX_G_IDENTITY_SEPARATE: n = "a separate OS identity (the host supplies it, not the library)"; break;
         case SBX_G_IDENTITY_LEAST: n = "the least-privileged identity (the host supplies it)"; break;
         case SBX_G_IDENTITY_PER_INSTANCE: n = "a per-instance identity (the host supplies it)"; break;
-        case SBX_G_NO_DEVICES: n = "no device descriptors (own_opens is non-empty)"; break;
+        case SBX_G_NO_DEVICES: n = "no device descriptors (lockdown does not verify inherited descriptors)"; break;
         case SBX_G_LIMIT_MEMORY: n = "a memory limit (set it on the spawn, not the lockdown)"; break;
         case SBX_G_LIMIT_CPU: n = "a CPU limit (not yet built)"; break;
         case SBX_G_LIMIT_PROCESSES: n = "a process limit (set it on the spawn)"; break;
@@ -224,8 +224,9 @@ int sbx_negotiate(const struct sbx_policy *policy, const void *options, const st
     if (!(f & SBX_LOCK_LEARN)) eff |= SBX_G_NOT_LEARNING;
     else block |= SBX_G_NOT_LEARNING;
 
-    if (o->own_open_count == 0) eff |= SBX_G_NO_DEVICES;
-    else {
+    /* The options can grant device access, but an empty list cannot prove
+     * device absence: existing descriptors survive lockdown. */
+    if (o->own_open_count != 0) {
         block |= SBX_G_NO_DEVICES;
         resid |= SBX_R_GPU;
 #ifdef __ANDROID__
