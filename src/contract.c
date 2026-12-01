@@ -108,7 +108,7 @@ static void sha256_final(struct sha256 *s, unsigned char out[32]) {
 /* ---- The flag-to-guarantee mapping ---- */
 
 /* The socket flags: any of them means the process can make some socket. */
-#define NET_FLAGS (SBX_LOCK_LOG_SOCKET | SBX_LOCK_INET | SBX_LOCK_NET_BROKERED | SBX_LOCK_SOCKETS)
+#define NET_FLAGS (SBX_LOCK_LOG_SOCKET | SBX_LOCK_INET | SBX_LOCK_NET_BROKERED | SBX_LOCK_SOCKETS | SBX_LOCK_UNIX)
 
 static int digest(const struct sbx_policy *policy, const struct sbx_lockdown_options *o, unsigned char out[32]) {
     struct sha256 s;
