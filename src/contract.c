@@ -215,9 +215,10 @@ int sbx_negotiate(const struct sbx_policy *policy, const void *options, const st
     if (f & SBX_LOCK_NET_BROKERED) eff |= SBX_G_NET_MEDIATED;
     /* Filtering: the strict brokered network, enforcing (learning lets refused calls through). */
     if ((f & SBX_LOCK_NET_BROKERED) && (f & SBX_LOCK_NET_FILTER) && !(f & SBX_LOCK_LEARN)) eff |= SBX_G_NET_FILTERED;
+    else if (f & (SBX_LOCK_INET | SBX_LOCK_SOCKETS | SBX_LOCK_LEARN)) block |= SBX_G_NET_FILTERED;
     /* The ioctl allowlist, enforcing (learning lets unlisted requests through). */
     if (o->ioctl_allow_count > 0 && !(f & SBX_LOCK_LEARN)) eff |= SBX_G_IOCTL_ALLOWLIST;
-    else if (f & (SBX_LOCK_INET | SBX_LOCK_SOCKETS)) block |= SBX_G_NET_FILTERED;
+    else if (f & SBX_LOCK_LEARN) block |= SBX_G_IOCTL_ALLOWLIST;
     if (f & SBX_LOCK_INET) resid |= SBX_R_NETWORK_ANY;
     if (f & SBX_LOCK_SOCKETS) resid |= SBX_R_UID_SOCKETS;
 
