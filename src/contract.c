@@ -113,7 +113,7 @@ static void sha256_final(struct sha256 *s, unsigned char out[32]) {
 static int digest(const struct sbx_policy *policy, const struct sbx_lockdown_options *o, unsigned char out[32]) {
     struct sha256 s;
     sha256_init(&s);
-    static const char format[] = "fibrewall-policy-v2";
+    static const char format[] = "fibrewall-policy-v3";
     sha256_update(&s, format, sizeof(format));
     uint32_t flags = o->flags;
     sha256_update(&s, &flags, sizeof(flags));
@@ -141,6 +141,16 @@ static int digest(const struct sbx_policy *policy, const struct sbx_lockdown_opt
     sha256_update(&s, &o->claim_count, sizeof(o->claim_count));
     for (unsigned i = 0; i < o->claim_count; i++)
         sha256_update(&s, o->claims[i], strlen(o->claims[i]) + 1);
+    sha256_update(&s, &o->limit_count, sizeof(o->limit_count));
+    for (unsigned i = 0; i < o->limit_count; i++) {
+        const struct sbx_limit *limit = &o->limits[i];
+        sha256_update(&s, &limit->resource, sizeof(limit->resource));
+        sha256_update(&s, &limit->value, sizeof(limit->value));
+    }
+    if (flags & SBX_LOCK_EXEC) {
+        sha256_update(&s, o->exec_helper, strlen(o->exec_helper) + 1);
+        sha256_update(&s, o->child_library, strlen(o->child_library) + 1);
+    }
     sha256_final(&s, out);
     return 0;
 }
