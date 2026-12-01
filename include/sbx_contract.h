@@ -78,8 +78,8 @@ extern "C" {
 #define SBX_R_UID_SOCKETS           (1ull << 5)  /* may reach any socket of its uid (SBX_LOCK_SOCKETS) */
 #define SBX_R_UID_SIGNALS           (1ull << 6)  /* may signal any process of its uid (SBX_LOCK_SIGNALS) */
 #define SBX_R_NETWORK_ANY           (1ull << 7)  /* own inet sockets, any destination (SBX_LOCK_INET) */
-#define SBX_R_SHARED_PRINCIPAL      (1ull << 8)  /* the principal is shared with other workers */
-#define SBX_R_PERSISTENT_GRANTS     (1ull << 9)  /* grants outlive the worker */
+#define SBX_R_SHARED_PRINCIPAL      (1ull << 8)  /* the principal may be shared with other workers */
+#define SBX_R_PERSISTENT_GRANTS     (1ull << 9)  /* grants may outlive the worker */
 #define SBX_R_KERNEL_SURFACE        (1ull << 10) /* always: allowed system calls remain kernel attack surface */
 
 struct sbx_requirements {

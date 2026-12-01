@@ -197,8 +197,8 @@ static void name_bit(uint64_t bit, int residual, char *out, size_t cap) {
         case SBX_R_UID_SOCKETS: n = "may reach any socket of its uid"; break;
         case SBX_R_UID_SIGNALS: n = "may signal any process of its uid"; break;
         case SBX_R_NETWORK_ANY: n = "own inet sockets to any address"; break;
-        case SBX_R_SHARED_PRINCIPAL: n = "shares its principal with other workers"; break;
-        case SBX_R_PERSISTENT_GRANTS: n = "grants outlive the worker"; break;
+        case SBX_R_SHARED_PRINCIPAL: n = "may share its principal with other workers"; break;
+        case SBX_R_PERSISTENT_GRANTS: n = "grants may outlive the worker"; break;
         case SBX_R_KERNEL_SURFACE: n = "allowed system calls remain kernel surface"; break;
         }
         snprintf(out, cap, "forbidden residual present: %s", n);
@@ -278,7 +278,10 @@ int sbx_negotiate(const struct sbx_policy *policy, const void *options, const st
 
     /* Lockdown does not attest identity, resource-limit enforcement, teardown,
      * broker budget, before-code confinement, or the descriptor inventory. */
-    resid |= SBX_R_HOST_UID | SBX_R_INHERITED_HANDLES | SBX_R_KERNEL_SURFACE;
+    /* Lockdown cannot establish that the principal is exclusive or that
+     * authority granted by a host or broker expires when this worker dies. */
+    resid |= SBX_R_HOST_UID | SBX_R_INHERITED_HANDLES | SBX_R_KERNEL_SURFACE |
+        SBX_R_SHARED_PRINCIPAL | SBX_R_PERSISTENT_GRANTS;
 #ifdef __ANDROID__
     resid |= SBX_R_HOST_SELINUX_DOMAIN;
 #endif
