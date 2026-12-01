@@ -155,7 +155,7 @@ static int digest(const struct sbx_policy *policy, const struct sbx_lockdown_opt
     return 0;
 }
 
-static void name_bit(uint64_t bit, int residual, char *out, size_t cap) {
+static void name_bit(uint64_t bit, int residual, const char *prefix, char *out, size_t cap) {
     const char *n = "a guarantee";
     if (!residual) {
         switch (bit) {
@@ -186,7 +186,6 @@ static void name_bit(uint64_t bit, int residual, char *out, size_t cap) {
         case SBX_G_NET_FILTERED: n = "network filtering (SBX_LOCK_NET_BROKERED with SBX_LOCK_NET_FILTER)"; break;
         case SBX_G_IOCTL_ALLOWLIST: n = "an ioctl allowlist (sbx_lockdown_options.ioctl_allow, not learning)"; break;
         }
-        snprintf(out, cap, "required but not effective: %s", n);
     } else {
         switch (bit) {
         case SBX_R_HOST_UID: n = "runs as the host's uid"; break;
@@ -201,8 +200,8 @@ static void name_bit(uint64_t bit, int residual, char *out, size_t cap) {
         case SBX_R_PERSISTENT_GRANTS: n = "grants may outlive the worker"; break;
         case SBX_R_KERNEL_SURFACE: n = "allowed system calls remain kernel surface"; break;
         }
-        snprintf(out, cap, "forbidden residual present: %s", n);
     }
+    snprintf(out, cap, "%s: %s", prefix, n);
 }
 
 static uint64_t lowest(uint64_t set) { return set & ~(set - 1); }
@@ -311,12 +310,15 @@ int sbx_negotiate(const struct sbx_policy *policy, const void *options, const st
         return -EPERM;
     }
     if (missing) {
-        name_bit(lowest(missing), 0, report->reason, sizeof(report->reason));
+        uint64_t bit = lowest(missing);
+        const char *prefix = (block & bit) ? "required guarantee blocked by this configuration"
+            : "required guarantee not established";
+        name_bit(bit, 0, prefix, report->reason, sizeof(report->reason));
         report->launch_result = -EPERM;
         return -EPERM;
     }
     if (hit) {
-        name_bit(lowest(hit), 1, report->reason, sizeof(report->reason));
+        name_bit(lowest(hit), 1, "forbidden residual present", report->reason, sizeof(report->reason));
         report->launch_result = -EPERM;
         return -EPERM;
     }
