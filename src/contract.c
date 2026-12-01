@@ -162,7 +162,7 @@ static void name_bit(uint64_t bit, int residual, char *out, size_t cap) {
         case SBX_G_CONFINED_BEFORE_CODE: n = "confined before any worker code (use a confined spawn)"; break;
         case SBX_G_FS_MEDIATED: n = "the file system mediated (not with passthrough or unbrokered)"; break;
         case SBX_G_FS_NO_PREOPENED: n = "no preopened descriptors (not yet enforced)"; break;
-        case SBX_G_NET_NONE: n = "no network (a socket flag is set)"; break;
+        case SBX_G_NET_NONE: n = "block creation of new network sockets (a socket flag is set)"; break;
         case SBX_G_NET_MEDIATED: n = "brokered network (SBX_LOCK_NET_BROKERED)"; break;
         case SBX_G_IPC_NONE: n = "no IPC (socketpair and shared memory are always allowed)"; break;
         case SBX_G_IPC_MEDIATED: n = "brokered IPC (not yet built)"; break;

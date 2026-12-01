@@ -37,7 +37,7 @@ extern "C" {
 #define SBX_G_CONFINED_BEFORE_CODE  (1ull << 0)  /* no worker instruction runs before enforcement */
 #define SBX_G_FS_MEDIATED           (1ull << 1)  /* every path operation is decided by the broker */
 #define SBX_G_FS_NO_PREOPENED       (1ull << 2)  /* no descriptor to a file outside the rules at launch (inventory checked) */
-#define SBX_G_NET_NONE              (1ull << 3)  /* no network socket can be made, loopback included */
+#define SBX_G_NET_NONE              (1ull << 3)  /* no new network sockets, including loopback */
 #define SBX_G_NET_MEDIATED          (1ull << 4)  /* every network endpoint is decided per call (brokered) */
 #define SBX_G_IPC_NONE              (1ull << 5)  /* no IPC to processes outside the worker, beyond granted handles */
 #define SBX_G_IPC_MEDIATED          (1ull << 6)  /* IPC endpoints decided per call */
