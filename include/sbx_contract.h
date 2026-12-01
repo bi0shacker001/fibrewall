@@ -73,7 +73,7 @@ extern "C" {
 #define SBX_R_HOST_UID              (1ull << 0)  /* runs as the host's uid */
 #define SBX_R_HOST_SELINUX_DOMAIN   (1ull << 1)  /* the host app's SELinux domain (Android) */
 #define SBX_R_BINDER                (1ull << 2)  /* may hold a binder/hwbinder descriptor */
-#define SBX_R_GPU                   (1ull << 3)  /* may hold a GPU device descriptor (unfiltered ioctl) */
+#define SBX_R_GPU                   (1ull << 3)  /* may hold a GPU device descriptor */
 #define SBX_R_INHERITED_HANDLES     (1ull << 4)  /* may hold descriptors not in a declared inventory */
 #define SBX_R_UID_SOCKETS           (1ull << 5)  /* may reach any socket of its uid (SBX_LOCK_SOCKETS) */
 #define SBX_R_UID_SIGNALS           (1ull << 6)  /* may signal any process of its uid (SBX_LOCK_SIGNALS) */

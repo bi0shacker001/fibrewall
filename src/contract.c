@@ -266,14 +266,11 @@ int sbx_negotiate(const struct sbx_policy *policy, const void *options, const st
     if (!(f & SBX_LOCK_LEARN)) eff |= SBX_G_NOT_LEARNING;
     else block |= SBX_G_NOT_LEARNING;
 
-    /* The options can grant device access, but an empty list cannot prove
-     * device absence: existing descriptors survive lockdown. */
+    /* No descriptor inventory is verified here. An empty own-open list
+     * cannot rule out inherited GPU or Binder descriptors. */
+    resid |= SBX_R_GPU | SBX_R_BINDER;
     if (o->own_open_count != 0) {
         block |= SBX_G_NO_DEVICES;
-        resid |= SBX_R_GPU;
-#ifdef __ANDROID__
-        resid |= SBX_R_BINDER;
-#endif
     }
 
     /* IPC can never be none on this backend: socketpair and shared memory are always allowed (A-08, A-24). */
