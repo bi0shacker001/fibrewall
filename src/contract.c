@@ -285,6 +285,14 @@ int sbx_negotiate(const struct sbx_policy *policy, const void *options, const st
     resid |= SBX_R_HOST_SELINUX_DOMAIN;
 #endif
 
+    // Learning records behavior so the caller can build a policy. It cannot
+    // establish enforcement guarantees for a consumer that requires them.
+    if (f & SBX_LOCK_LEARN) {
+        block |= eff;
+        eff = 0;
+        resid |= SBX_R_NETWORK_ANY | SBX_R_UID_SOCKETS | SBX_R_UID_SIGNALS;
+    }
+
     report->effective = eff;
     report->residual = resid;
     report->blocking = block;

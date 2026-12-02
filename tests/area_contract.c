@@ -42,6 +42,13 @@ static int contract_check(void) {
                strstr(r.reason, "unknown forbidden residual"),
            "contract: a backend cannot silently accept a forbidden residual it does not recognize");
 
+    struct sbx_lockdown_options learning = {.flags = SBX_LOCK_LEARN};
+    req.required = want;
+    req.forbidden = 0;
+    EXPECT(sbx_negotiate(NULL, &learning, &req, &r) == -EPERM, "contract: learning does not satisfy enforcement requirements");
+    EXPECT(r.effective == 0 && (r.blocking & want) == want && (r.unavailable & want) == want,
+           "contract: learning reports enforcement as blocked");
+
     struct sbx_lockdown_options inet = {.flags = SBX_LOCK_INET};
     memset(&req, 0, sizeof(req));
     req.size = sizeof(req);
