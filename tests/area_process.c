@@ -483,7 +483,10 @@ static int learn_check(void) {
         struct sbx_lockdown_options learning = {.flags = SBX_LOCK_LEARN | SBX_LOCK_UNBROKERED};
         EXPECT(sbx_lockdown(-1, &learning) == -EINVAL, "learn: not without the broker");
         learning.flags = SBX_LOCK_LEARN;
-        EXPECT(sbx_lockdown(pair[1], &learning) == 0, "learn: lockdown");
+        struct sbx_report report = {.size = sizeof(report)};
+        EXPECT(sbx_lockdown_checked(pair[1], &learning, NULL, &report) == 0, "learn: checked setup");
+        EXPECT(report.stage == SBX_REPORT_LEARNING && report.effective == 0,
+               "learn: installed advisory mode attests no confinement");
         int s = socket(AF_INET, SOCK_STREAM, 0);
         EXPECT(s >= 0 || errno == EAFNOSUPPORT, "learn: socket made, not refused");
         if (s >= 0) close(s);

@@ -87,6 +87,7 @@ static int contract_check(void) {
         struct sbx_requirements want_none = {.size = sizeof(want_none), .required = SBX_G_NET_NONE};
         struct sbx_report rep = {.size = sizeof(rep)};
         if (sbx_lockdown_checked(-1, &o, &want_none, &rep) != 0) _exit(1);
+        if (rep.stage != SBX_REPORT_APPLIED || !(rep.effective & SBX_G_NET_NONE)) _exit(3);
         _exit(socket(AF_INET, SOCK_STREAM, 0) < 0 && errno == EACCES ? 0 : 2);  /* locked: no sockets */
     }
     int status = 0;
