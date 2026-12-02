@@ -48,6 +48,12 @@ static int contract_check(void) {
     EXPECT(sbx_negotiate(NULL, &learning, &req, &r) == -EPERM, "contract: learning does not satisfy enforcement requirements");
     EXPECT(r.effective == 0 && (r.blocking & want) == want && (r.unavailable & want) == want,
            "contract: learning reports enforcement as blocked");
+    EXPECT(sbx_negotiate(NULL, &learning, NULL, &r) == 0 && r.effective == 0,
+           "contract: learning without requirements remains available for advisory use");
+    req.required = 0;
+    req.forbidden = SBX_R_NETWORK_ANY;
+    EXPECT(sbx_negotiate(NULL, &learning, &req, &r) == -EPERM && (r.residual & SBX_R_NETWORK_ANY),
+           "contract: a caller can refuse the network access learning may leave");
 
     struct sbx_lockdown_options inet = {.flags = SBX_LOCK_INET};
     memset(&req, 0, sizeof(req));

@@ -119,7 +119,9 @@ struct sbx_report {
  * unknown (report->reason says why), or another negative errno for a
  * malformed argument. Malformed options or requirements leave stage UNKNOWN
  * and no effective guarantees. A valid proposal has stage PLANNED.
- * Callers must not use it to attest confinement.
+ * Callers must not use it to attest confinement. A learning proposal is
+ * advisory: it can negotiate without enforcement requirements, reports no
+ * effective guarantees, and may leave network, socket, and signal access.
  */
 int sbx_negotiate(const struct sbx_policy *policy, const void *options, const struct sbx_requirements *requirements,
                   struct sbx_report *report);
