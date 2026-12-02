@@ -92,8 +92,9 @@ struct sbx_requirements {
 /* A report's evidence stage. Unknown or unrecognized values attest nothing. */
 #define SBX_REPORT_UNKNOWN              0u
 #define SBX_REPORT_PLANNED              1u  /* negotiation only, including policy refusal */
-#define SBX_REPORT_APPLIED              2u  /* checked lockdown returned success */
+#define SBX_REPORT_APPLIED              2u  /* checked enforcing lockdown returned success */
 #define SBX_REPORT_INSTALL_FAILED       3u  /* checked lockdown tried and returned an error */
+#define SBX_REPORT_LEARNING             4u  /* advisory learning installed; no confinement attested */
 
 struct sbx_report {
     uint32_t size;             /* set by the caller to sizeof(struct sbx_report) */
@@ -131,7 +132,8 @@ int sbx_negotiate(const struct sbx_policy *policy, const void *options, const st
  * guarantee would be missing or a forbidden residual would remain, it
  * returns -EPERM and installs nothing, so the caller must not run
  * untrusted code. Otherwise it locks down and fills *report with what was
- * installed. An installation error leaves no attested guarantees and does
+ * installed. Successful learning has stage LEARNING and no effective
+ * guarantees. An installation error leaves no attested guarantees and does
  * not establish whether the process was partially changed. The caller
  * must stop rather than run untrusted code. requirements may be NULL (no
  * requirement), and report may be NULL (no report). sbx_lockdown() is

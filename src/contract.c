@@ -354,7 +354,12 @@ int sbx_lockdown_checked(int broker_fd, const struct sbx_lockdown_options *optio
     int result = sbx_lockdown(broker_fd, o);
     r->launch_result = result;
     if (result == 0) {
-        report_stage(r, SBX_REPORT_APPLIED);
+        if (o->flags & SBX_LOCK_LEARN) {
+            snprintf(r->reason, sizeof(r->reason), "learning is advisory and attests no confinement");
+            report_stage(r, SBX_REPORT_LEARNING);
+        } else {
+            report_stage(r, SBX_REPORT_APPLIED);
+        }
     } else {
         r->effective = 0;
         r->unavailable = requirements ? (requirements->required | requirements->preferred) : 0;
