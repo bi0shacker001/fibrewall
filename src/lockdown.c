@@ -120,6 +120,9 @@
 #ifndef __NR_mount_setattr
 #define __NR_mount_setattr 442
 #endif
+#ifndef __NR_fchmodat2
+#define __NR_fchmodat2 452
+#endif
 /* Terminal input injection; the same values on the two arches above. */
 #ifndef TIOCSTI
 #define TIOCSTI 0x5412
@@ -2511,9 +2514,7 @@ static void emit_paths(unsigned flags) {
     /* Callers fall back to the brokered forms. */
     rule(__NR_statx, NOSYS);
     rule(__NR_openat2, NOSYS);
-#ifdef __NR_fchmodat2
     rule(__NR_fchmodat2, NOSYS);
-#endif
     if (pass) return;  /* the other path calls are the kernel's in passthrough */
     emit_utimensat(TRAP);
     /* link, symlink and truncate: to the broker with SBX_LOCK_PATHOPS, else refused. */
