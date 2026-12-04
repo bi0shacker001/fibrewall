@@ -113,7 +113,52 @@ struct sbx_report {
 int sbx_negotiate(const struct sbx_policy *policy, const void *options, const struct sbx_requirements *requirements,
                   struct sbx_report *report);
 
+#define SBX_CONTRACT_VERSION_1 1u
+
+/* Version 1 uses the SBX_G_* and SBX_R_* vocabulary above. */
+struct sbx_contract_policy {
+    uint32_t size;
+    uint32_t version;
+    uint64_t required;
+    uint64_t preferred;
+    uint64_t forbidden;
+};
+
+/*
+ * Evidence for one configuration, supplied by the trusted host/backend.
+ * Evidence about a plan is conditional; use evidence from installed
+ * mechanisms for an enforcement claim. Omitted bits are unverified.
+ */
+struct sbx_contract_evidence {
+    uint32_t size;
+    uint32_t version;
+    uint64_t guarantees;      /* SBX_G_* established by the evidence */
+    uint64_t residual_present; /* SBX_R_* known to remain */
+    uint64_t residual_absent;  /* SBX_R_* known to be absent */
+};
+
+struct sbx_contract_result {
+    uint32_t size;             /* initialize to sizeof(struct sbx_contract_result) */
+    uint32_t version;          /* filled by the evaluator */
+    uint64_t missing_required;
+    uint64_t missing_preferred;
+    uint64_t forbidden_present;
+    uint64_t forbidden_unverified;
+};
+
 #ifndef _WIN32
+/*
+ * Compare a versioned policy with backend evidence. This neither probes nor
+ * installs enforcement. NULL evidence means the backend has no assessment.
+ * Returns 0 for a match, -EINVAL for malformed input, -ENOTSUP for NULL
+ * evidence, or -EPERM for unmet requirements or present/unverified forbidden
+ * residuals. With a valid result buffer, the result is reset on every call.
+ * Input structs must carry their size and SBX_CONTRACT_VERSION_1. Larger
+ * buffers are accepted; only the version 1 fields are accessed.
+ */
+int sbx_contract_evaluate(const struct sbx_contract_policy *policy, const struct sbx_contract_evidence *evidence,
+                          struct sbx_contract_result *result);
+
 /*
  * sbx_lockdown with a contract. It first negotiates: if a required
  * guarantee would be missing or a forbidden residual would remain, it

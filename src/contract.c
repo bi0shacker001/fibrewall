@@ -289,3 +289,38 @@ int sbx_lockdown_checked(int broker_fd, const struct sbx_lockdown_options *optio
     r->launch_result = result;
     return result;
 }
+
+/* Version 1 has contiguous allocations through these last bits. */
+#define CONTRACT_V1_GUARANTEES ((SBX_G_IOCTL_ALLOWLIST << 1) - 1)
+#define CONTRACT_V1_RESIDUALS ((SBX_R_KERNEL_SURFACE << 1) - 1)
+
+int sbx_contract_evaluate(const struct sbx_contract_policy *policy, const struct sbx_contract_evidence *evidence,
+                          struct sbx_contract_result *result) {
+    if (!result || result->size < sizeof(*result)) return -EINVAL;
+
+    uint32_t result_size = result->size;
+    memset(result, 0, sizeof(*result));
+    result->size = result_size;
+    result->version = SBX_CONTRACT_VERSION_1;
+    if (!policy || policy->size < sizeof(*policy) || policy->version != SBX_CONTRACT_VERSION_1 ||
+        ((policy->required | policy->preferred) & ~CONTRACT_V1_GUARANTEES) ||
+        (policy->forbidden & ~CONTRACT_V1_RESIDUALS)) return -EINVAL;
+
+    if (!evidence) {
+        result->missing_required = policy->required;
+        result->missing_preferred = policy->preferred;
+        result->forbidden_unverified = policy->forbidden;
+        return -ENOTSUP;
+    }
+    if (evidence->size < sizeof(*evidence) || evidence->version != SBX_CONTRACT_VERSION_1 ||
+        (evidence->guarantees & ~CONTRACT_V1_GUARANTEES) ||
+        ((evidence->residual_present | evidence->residual_absent) & ~CONTRACT_V1_RESIDUALS) ||
+        (evidence->residual_present & evidence->residual_absent)) return -EINVAL;
+
+    result->missing_required = policy->required & ~evidence->guarantees;
+    result->missing_preferred = policy->preferred & ~evidence->guarantees;
+    result->forbidden_present = policy->forbidden & evidence->residual_present;
+    result->forbidden_unverified = policy->forbidden & ~(evidence->residual_present | evidence->residual_absent);
+    if (result->missing_required || result->forbidden_present || result->forbidden_unverified) return -EPERM;
+    return 0;
+}
