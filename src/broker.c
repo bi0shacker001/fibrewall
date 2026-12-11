@@ -909,6 +909,28 @@ static int decide(struct check *c, const char *base, const char *raw, size_t len
 }
 
 /*
+ * Whether a rule that allows less than writing lies under path. Moving that
+ * folder away, or putting something else at its name, would let the process
+ * write the protected place under its old name (or the old content under a
+ * new one), so a rename or link that touches it is refused.
+ */
+static int holds_protected(const struct sbx_policy *policy, const char *path) {
+    size_t length = strlen(path);
+    for (size_t i = 0; i < policy->count; i++) {
+        const struct rule *r = &policy->rules[i];
+        if (r->length > length && !(r->mode & SBX_WRITE) && within(r->path, path, length)) return 1;
+    }
+    return 0;
+}
+
+/* After decide allowed writing c's path: refused as well when the name itself must stay where it is. */
+static int keep_in_place(const struct check *c) {
+    if (!holds_protected(c->policy, c->real)) return 0;
+    audit(c, SBX_WRITE, -EACCES);
+    return -EACCES;
+}
+
+/*
  * ---- What each pid runs, after SBX_EXEC ----
  *
  * An image started through sbx-exec is, to the kernel, sbx-exec: its
@@ -1221,9 +1243,11 @@ static void handle_one(const struct sbx_policy *policy, const struct sbx_request
     }
     case SBX_RENAME: {
         error = decide(&c, base, path, request->path_len, SBX_WRITE, 0, 0);
+        if (error == 0) error = keep_in_place(&c);
         if (error != 0) break;
         struct check c2 = c;
         error = decide(&c2, base2, path2, request->path2_len, SBX_WRITE, 0, 1);
+        if (error == 0) error = keep_in_place(&c2);
         if (error != 0) break;
         const char *name, *name2;
         int parent = open_parent(&c, SBX_WRITE, &name);
@@ -1290,6 +1314,7 @@ static void handle_one(const struct sbx_policy *policy, const struct sbx_request
         if (error != 0) break;
         struct check c2 = c;
         error = decide(&c2, base2, path2, request->path2_len, SBX_WRITE, 0, 1);
+        if (error == 0) error = keep_in_place(&c2);
         if (error != 0) break;
         const char *name, *name2;
         int parent = open_parent(&c, SBX_WRITE, &name);
@@ -1308,6 +1333,7 @@ static void handle_one(const struct sbx_policy *policy, const struct sbx_request
         memcpy(target, path2, request->path2_len);
         target[request->path2_len] = '\0';
         error = decide(&c, base, path, request->path_len, SBX_WRITE, 0, 1);
+        if (error == 0) error = keep_in_place(&c);
         if (error != 0) break;
         const char *name;
         int parent = open_parent(&c, SBX_WRITE, &name);

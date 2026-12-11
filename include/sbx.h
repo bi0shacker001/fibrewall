@@ -652,6 +652,10 @@ void sbx_policy_free(struct sbx_policy *policy);
  * On Windows the path is a drive or UNC path, matched case-insensitively,
  * and a rule covers the name as given (the broker checks where each open
  * really leads). Returns 0 or a negative errno.
+ *
+ * A rule inside a writable one may allow less (a read-only or denied file in a
+ * writable project). The folders above it then cannot be renamed, nor can
+ * anything be renamed or linked into their names, so it stays protected.
  */
 int sbx_policy_add(struct sbx_policy *policy, const char *path, unsigned mode);
 
