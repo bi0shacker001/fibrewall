@@ -238,6 +238,7 @@ struct control_header { size_t length; int level; int type; };
 #define AT_REMOVEDIR_ 0x200
 #define AT_SYMLINK_FOLLOW_ 0x400
 #define F_DUPFD_ 0
+#define F_DUPFD_CLOEXEC_ 1030
 #define F_SETFD_ 2
 #define FD_CLOEXEC_ 1
 #define O_CLOEXEC_ 02000000
@@ -749,6 +750,23 @@ static void number_text(char *out, long n) {
     *out = 0;
 }
 
+/* A duplicate of fd that survives exec, out of the program's way (SBXE_HIGH_FD). */
+static long duplicate_high(long fd) {
+    long high = sys3(NR_fcntl, fd, F_DUPFD_, SBXE_HIGH_FD);
+    return high >= 0 ? high : sys3(NR_fcntl, fd, F_DUPFD_, 3);
+}
+
+/* One of the handler's own descriptors, for a statically linked program: moved high, and closed on exec. */
+static int put_away(int fd) {
+    long high = sys3(NR_fcntl, fd, F_DUPFD_CLOEXEC_, SBXE_HIGH_FD);
+    if (high < 0) {
+        sys3(NR_fcntl, fd, F_SETFD_, FD_CLOEXEC_);
+        return fd;
+    }
+    sys3(NR_close, fd, 0, 0);
+    return (int) high;
+}
+
 /*
  * A "#!" script from a statically linked program, as lockdown.c's
  * script_call runs one. Returns only on failure.
@@ -834,11 +852,10 @@ static long exec_call(int dirfd, const char *path, char *const *argv, char *cons
     /* With SBX_LOCK_NET_FILTER the filter passes sendmsg on the broker's one number, so it is handed on in place. */
     int net_filter = (lock_flags & SBXE_LOCK_NET_FILTER) != 0;
     long kept[4] = {
-        net_filter ? (sys3(NR_fcntl, broker_fd, F_SETFD_, 0) == 0 ? broker_fd : -1)
-                   : sys3(NR_fcntl, broker_fd, F_DUPFD_, 3),
-        sys3(NR_fcntl, cwd_fd, F_DUPFD_, 3),
-        sys3(NR_fcntl, target, F_DUPFD_, 3),
-        sys3(NR_fcntl, helper_fd, F_DUPFD_, 3),
+        net_filter ? (sys3(NR_fcntl, broker_fd, F_SETFD_, 0) == 0 ? broker_fd : -1) : duplicate_high(broker_fd),
+        duplicate_high(cwd_fd),
+        duplicate_high(target),
+        duplicate_high(helper_fd),
     };
     sys3(NR_close, target, 0, 0);
     long result = -24; /* EMFILE */
@@ -958,9 +975,10 @@ __attribute__((noreturn, used)) void sbxe_main(long *initial) {
         base = interp.base;
     } else {
         /* No child library will adopt these: they are the handler's, and no program it runs inherits them. */
-        sys3(NR_fcntl, broker_fd, F_SETFD_, FD_CLOEXEC_);
-        sys3(NR_fcntl, cwd_fd, F_SETFD_, FD_CLOEXEC_);
-        if (helper_fd >= 0) sys3(NR_fcntl, helper_fd, F_SETFD_, FD_CLOEXEC_);
+        if (lock_flags & SBXE_LOCK_NET_FILTER) sys3(NR_fcntl, broker_fd, F_SETFD_, FD_CLOEXEC_);
+        else broker_fd = put_away(broker_fd);
+        cwd_fd = put_away(cwd_fd);
+        if (helper_fd >= 0) helper_fd = put_away(helper_fd);
     }
 
     /* The new stack: strings at the top, then the vectors below them. */

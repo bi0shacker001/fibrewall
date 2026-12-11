@@ -36,6 +36,13 @@
 #define SBXE_HELPER_LEGACY_CALLS(X) \
     X(open) X(creat) X(stat) X(lstat) X(access) X(readlink) X(mkdir) X(unlink) X(rmdir) X(rename) X(chmod)
 
+/*
+ * Where the descriptors handed across an exec are put (the first free one from
+ * here, or any when the limit is lower): programs choose low numbers for
+ * themselves, and a redirect onto one of these would cut the program off.
+ */
+#define SBXE_HIGH_FD 500
+
 /* SBX_LOCK_NET_FILTER (sbx.h), which sbx-exec cannot include; lockdown.c checks they agree. */
 #define SBXE_LOCK_NET_FILTER 0x10000u
 

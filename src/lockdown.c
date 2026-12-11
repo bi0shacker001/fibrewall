@@ -1606,6 +1606,12 @@ static long script_call(int target, const char *path, char *const *argv, char *c
     return result;
 }
 
+/* A duplicate of fd that survives exec, out of the program's way (SBXE_HIGH_FD). */
+static int duplicate_high(int fd) {
+    long high = through(__NR_fcntl, fd, F_DUPFD, SBXE_HIGH_FD, 0, 0, 0);
+    return (int) (high >= 0 ? high : through(__NR_fcntl, fd, F_DUPFD, 3, 0, 0, 0));
+}
+
 static long exec_call(int dirfd, const char *path, char *const *argv, char *const *envp, int flags, int depth) {
     if (helper_fd < 0) return -EACCES;
     if (depth > 4) return -ELOOP;
@@ -1646,11 +1652,11 @@ static long exec_call(int dirfd, const char *path, char *const *argv, char *cons
     /* The helper's descriptors, kept across the exec; every other one of ours is close-on-exec. */
     int kept[4] = {
         /* With SBX_LOCK_NET_FILTER the filter passes sendmsg on this one number only, so it is handed on in place. */
-        net_filter ? (fcntl(broker, F_SETFD, 0) == 0 ? broker : -1) : fcntl(broker, F_DUPFD, 3),
+        net_filter ? (fcntl(broker, F_SETFD, 0) == 0 ? broker : -1) : duplicate_high(broker),
         /* A current directory held by path has no descriptor to give: the new program starts in "/" (sbx.h). */
-        (int) through(__NR_fcntl, held_path(AT_FDCWD) ? held_root : current_directory(), F_DUPFD, 3, 0, 0, 0),
-        fcntl((int) target, F_DUPFD, 3),
-        fcntl(helper_fd, F_DUPFD, 3),
+        duplicate_high(held_path(AT_FDCWD) ? held_root : current_directory()),
+        duplicate_high((int) target),
+        duplicate_high(helper_fd),
     };
     close((int) target);
     long result = -EMFILE;
