@@ -74,6 +74,13 @@ Not built yet:
 
 ### Releases
 
+- **v0.6.2** (2026-12-11): fixes for running whole program trees (shells, Node, Codex) confined:
+  - With `SBX_LOCK_NET_FILTER`, programs can be exec'd again: the broker's descriptor keeps its number across the exec.
+  - `signal(SIGSYS, SIG_DFL)` succeeds and changes nothing, so libuv (Node) can start programs.
+  - Statically linked programs can create, rename and remove files, change folder and exec.
+  - The descriptors that cross an exec sit on high numbers, where a shell redirect does not overwrite them.
+  - `argv` and the environment are laid out as the kernel does, so setting the process title no longer crashes (npm did).
+
 - **v0.6.1** (2026-11-05): the rest of the code-quality review ([Droidtop/tracker#767](https://github.com/Droidtop/tracker/issues/767)):
   - `sbx_attach_from_environment` refuses an over-long broker path, token, helper or library (`-ENAMETOOLONG`) instead of cutting it to a different one.
   - One check of `sbx_open`'s flags, shared by Linux and both Windows sides.
