@@ -68,6 +68,9 @@
 #define NR_access 21
 #define NR_readlink 89
 #define NR_fstat 5
+#define NR_connect 42
+#define NR_bind 49
+#define NR_getsockopt 55
 #define NR_execve 59
 #define NR_fcntl 72
 #define NR_truncate 76
@@ -135,6 +138,9 @@ static inline long sys6(long n, long a, long b, long c, long d, long e, long f) 
 #define NR_fchmodat 53
 #define NR_fstat 80
 #define NR_utimensat 88
+#define NR_bind 200
+#define NR_connect 203
+#define NR_getsockopt 209
 #define NR_execve 221
 #define NR_renameat2 276
 #define NR_execveat 281
@@ -367,6 +373,44 @@ static long change_directory_fd(int fd) {
     return set_directory(fd);
 }
 
+/*
+ * connect and bind under SBX_LOCK_UNIX, as lockdown.c's unix_call: the
+ * broker decides the address and makes the call on this socket, whether it
+ * is a Unix one or (with SBX_LOCK_INET) an inet one.
+ */
+static long socket_call(unsigned unix_op, unsigned inet_op, int fd, const char *address, unsigned length) {
+    if (!(lock_flags & SBXE_LOCK_UNIX)) return -38; /* ENOSYS: the brokered network is the full handler's */
+    if (!address) return -14;
+    if ((int) length < 2 || length > 128 /* sockaddr_storage */) return -22;
+    int domain = 0;
+    unsigned size = sizeof(domain);
+    long asked = sys6(NR_getsockopt, fd, 1 /* SOL_SOCKET */, 39 /* SO_DOMAIN */, (long) &domain, (long) &size, 0);
+    if (asked < 0) return asked;
+    int local = domain == AF_UNIX_;
+    if (!local && domain != 2 /* AF_INET */ && domain != 10 /* AF_INET6 */) return -97; /* EAFNOSUPPORT */
+    struct sbx_request request;
+    memset(&request, 0, sizeof(request));
+    request.version = SBX_PROTOCOL_VERSION;
+    request.op = (uint16_t) (local ? unix_op : inet_op);
+    request.path_len = length;
+    request.tid = (int32_t) sys3(NR_gettid, 0, 0, 0);
+    request.dirfd_sent = 1;
+    /* A relative Unix path is the current directory's, which goes too. */
+    int relative = local && length > 2 && address[2] != '/' && address[2] != 0;
+    request.dirfd2_sent = (uint8_t) relative;
+    int sent[2] = {fd, cwd_fd};
+    int passed;
+    long result = exchange(&request, sent, relative ? 2 : 1, address, length, 0, 0, 0, 0, 1, &passed);
+    /* A socket the broker connected for the program takes the caller's place. */
+    if (result == 0 && passed >= 0 && (request.op == SBX_UNIX_CONNECT || request.op == SBX_CONNECT)) {
+        int close_on_exec = (sys3(NR_fcntl, fd, 1 /* F_GETFD */, 0) & FD_CLOEXEC_) ? O_CLOEXEC_ : 0;
+        long placed = sys3(NR_dup3, passed, fd, close_on_exec);
+        result = placed < 0 ? placed : 0;
+    }
+    if (passed >= 0) sys3(NR_close, passed, 0, 0);
+    return result;
+}
+
 static long exec_call(int dirfd, const char *path, char *const *argv, char *const *envp, int flags, int depth);
 
 /* The kernel's sigaction: the same layout on x86_64 and arm64. */
@@ -447,6 +491,10 @@ struct siginfo_ { int signo, errno_, code; int pad; void *call_addr; int syscall
 static long dispatch(long nr, struct ucontext_ *uc) {
     long a0 = ARG(uc, 0), a1 = ARG(uc, 1), a2 = ARG(uc, 2), a3 = ARG(uc, 3), a4 = ARG(uc, 4);
     switch (nr) {
+    case NR_connect:
+        return socket_call(SBX_UNIX_CONNECT, SBX_CONNECT, (int) a0, (const char *) a1, (unsigned) a2);
+    case NR_bind:
+        return socket_call(SBX_UNIX_BIND, SBX_BIND, (int) a0, (const char *) a1, (unsigned) a2);
     case NR_execve:
         return exec_call(AT_FDCWD_, (const char *) a0, (char *const *) a1, (char *const *) a2, 0, 0);
     case NR_execveat:

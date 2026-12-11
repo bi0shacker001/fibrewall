@@ -43,8 +43,9 @@
  */
 #define SBXE_HIGH_FD 500
 
-/* SBX_LOCK_NET_FILTER (sbx.h), which sbx-exec cannot include; lockdown.c checks they agree. */
+/* Flags of sbx.h, which sbx-exec cannot include; lockdown.c checks they agree. */
 #define SBXE_LOCK_NET_FILTER 0x10000u
+#define SBXE_LOCK_UNIX 0x80u
 
 /* The trap data of a brokered call (lockdown.c's SBX_TRAP_DATA). */
 #define SBXE_TRAP_DATA 0x5b0

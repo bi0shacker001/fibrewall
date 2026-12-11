@@ -632,8 +632,12 @@ static int static_program_check(const char *self, const char *helper, const char
     char key[600];
     snprintf(key, sizeof(key), "%s/key", secret);
     int failed = 0;
-    /* Once plain, once with the network filtered, which pins the broker's descriptor across each exec. */
-    for (int filtered = 0; filtered <= 1; filtered++) {
+    /*
+     * Once plain, once with the network filtered (which pins the broker's
+     * descriptor across each exec), once with brokered sockets.
+     */
+    for (int mode = 0; mode <= 2; mode++) {
+        int filtered = mode == 1, brokered = mode == 2;
         int pair[2];
         if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair) != 0) return 1;
         struct sbx_policy *policy = sbx_policy_new();
@@ -641,8 +645,10 @@ static int static_program_check(const char *self, const char *helper, const char
         sbx_policy_add(policy, "/dev/null", SBX_READ | SBX_WRITE);
         sbx_policy_add(policy, save, SBX_READ | SBX_WRITE);
         sbx_policy_add(policy, secret, SBX_DENY);
+        if (brokered) sbx_policy_set_net(policy, SBX_NET_CONNECT | SBX_NET_LISTEN);
         if (sbx_broker_start(policy, pair[0]) != 0) return 1;
         unsigned flags = SBX_LOCK_CONTAIN;
+        if (brokered) flags = (flags & ~SBX_LOCK_SOCKETS) | SBX_LOCK_UNIX | SBX_LOCK_INET;
         if (filtered) flags = (flags & ~SBX_LOCK_SOCKETS) | SBX_LOCK_NET_BROKERED | SBX_LOCK_NET_FILTER;
         /* A filtered program cannot replace the broker's descriptor, so it goes where programs do not look. */
         int connection = fcntl(pair[1], F_DUPFD, 500);
@@ -654,7 +660,7 @@ static int static_program_check(const char *self, const char *helper, const char
         if (child == 0) {
             struct sbx_lockdown_options options = {.flags = flags, .exec_helper = helper, .child_library = library};
             if (sbx_lockdown(pair[1], &options) != 0) _exit(120);
-            char *argv[] = {program, save, key, NULL};
+            char *argv[] = {program, save, key, brokered ? "sockets" : NULL, NULL};
             char *envp[] = {"PATH=/usr/bin:/bin", NULL};
             execve(program, argv, envp);
             _exit(121);
@@ -664,8 +670,8 @@ static int static_program_check(const char *self, const char *helper, const char
         close(pair[1]);
         int code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
         char name[200];
-        snprintf(name, sizeof(name), "static: files, folders and exec from a statically linked program%s (exit %d)",
-                 filtered ? ", network filtered" : "", code);
+        snprintf(name, sizeof(name), "static: %s from a statically linked program%s (exit %d)",
+                 brokered ? "brokered sockets" : "files, folders and exec", filtered ? ", network filtered" : "", code);
         EXPECT(code == 0, name);
         failed |= code != 0;
     }

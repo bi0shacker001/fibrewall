@@ -7,12 +7,16 @@
  * Copyright (C) 2026 the sandbox authors. GPL-3.0-or-later.
  */
 #define _GNU_SOURCE
+#include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <netinet/in.h>
 #include <spawn.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -38,9 +42,41 @@ static int run_shell(const char *command) {
     return child > 0 && succeeded(child);
 }
 
+/* With brokered sockets: its own over a path and over loopback work; one outside its folders is refused. */
+static int sockets(const char *outside) {
+    struct sockaddr_un local = {.sun_family = AF_UNIX};
+    strcpy(local.sun_path, "own.sock");
+    unlink("own.sock");
+    int server = socket(AF_UNIX, SOCK_STREAM, 0);
+    CHECK(60, server >= 0 && bind(server, (struct sockaddr *) &local, sizeof(local)) == 0 && listen(server, 1) == 0);
+    int client = socket(AF_UNIX, SOCK_STREAM, 0);
+    CHECK(61, client >= 0 && connect(client, (struct sockaddr *) &local, sizeof(local)) == 0);
+    close(client);
+    close(server);
+    unlink("own.sock");
+
+    struct sockaddr_un theirs = {.sun_family = AF_UNIX};
+    snprintf(theirs.sun_path, sizeof(theirs.sun_path), "%s", outside);
+    client = socket(AF_UNIX, SOCK_STREAM, 0);
+    CHECK(62, client >= 0 && connect(client, (struct sockaddr *) &theirs, sizeof(theirs)) < 0 && errno == EACCES);
+    close(client);
+
+    struct sockaddr_in loopback = {.sin_family = AF_INET, .sin_addr = {.s_addr = htonl(INADDR_LOOPBACK)}};
+    socklen_t length = sizeof(loopback);
+    server = socket(AF_INET, SOCK_STREAM, 0);
+    CHECK(63, server >= 0 && bind(server, (struct sockaddr *) &loopback, length) == 0 && listen(server, 1) == 0);
+    CHECK(64, getsockname(server, (struct sockaddr *) &loopback, &length) == 0);
+    client = socket(AF_INET, SOCK_STREAM, 0);
+    CHECK(65, client >= 0 && connect(client, (struct sockaddr *) &loopback, length) == 0);
+    close(client);
+    close(server);
+    return 0;
+}
+
 int main(int argc, char **argv) {
-    if (argc != 3) return 2;
+    if (argc != 3 && argc != 4) return 2;
     CHECK(10, chdir(argv[1]) == 0);
+    if (argc == 4) return sockets(argv[2]);
     CHECK(11, mkdir("made", 0755) == 0);
     int fd = open("made/first", O_CREAT | O_WRONLY | O_TRUNC, 0644);
     CHECK(12, fd >= 0 && write(fd, "text\n", 5) == 5 && close(fd) == 0);
