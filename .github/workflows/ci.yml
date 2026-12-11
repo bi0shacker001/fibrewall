@@ -37,6 +37,13 @@ jobs:
           # LeakSanitizer stops the world with ptrace, which the lockdown refuses.
           ASAN_OPTIONS: detect_leaks=0
         run: TMPDIR="$RUNNER_TEMP" ./build/sbx_test
+      - name: Switching restrictions on a running program, with both backends
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: |
+          # Ubuntu restricts user namespaces, which the view backend is made of.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          TMPDIR="$RUNNER_TEMP" SBX_REQUIRE_VIEW=1 ./build/sbx_switch_test
       - name: Benchmark (a measurement, not a gate; Droidtop/tracker#791)
         if: matrix.sanitize == 'OFF'
         continue-on-error: true
@@ -82,6 +89,9 @@ jobs:
           cmake --build build -j
       - name: Test
         run: TMPDIR="$RUNNER_TEMP" ./build/sbx_test
+      - name: Switching restrictions on a running program
+        # Without the system setting changed, as a user finds it: the broker backend alone must work.
+        run: TMPDIR="$RUNNER_TEMP" ./build/sbx_switch_test
       - name: Benchmark (a measurement, not a gate; Droidtop/tracker#791)
         continue-on-error: true
         run: TMPDIR="$RUNNER_TEMP" ./build/sbx_bench 100000
@@ -114,6 +124,28 @@ jobs:
           cmake -S . -B build             -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake"             -DANDROID_ABI=${{ matrix.abi }} -DANDROID_PLATFORM=android-26
           cmake --build build -j
 
+  enginehost:
+    # EngineHost compiles this library from source as part of its app, so a change here must not break that.
+    name: builds inside EngineHost
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        abi: [arm64-v8a, x86_64]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: mytop-project/enginehost
+          path: enginehost
+      - uses: actions/checkout@v4
+        with:
+          path: enginehost/vendor/sandbox
+      - name: Build EngineHost's native library
+        run: |
+          cmake -S enginehost/app/src/main/cpp -B build \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=${{ matrix.abi }} -DANDROID_PLATFORM=android-26
+          cmake --build build -j
+
   android-emulator:
     runs-on: ubuntu-24.04
     strategy:
@@ -126,7 +158,7 @@ jobs:
         run: |
           cmake -S . -B build             -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake"             -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=android-26
           cmake --build build -j
-          cp build/sbx_test build/sbx_bench build/gpu_probe build/libsbx_child.so build/sbx-exec .
+          cp build/sbx_test build/sbx_switch_test build/sbx_bench build/gpu_probe build/libsbx_child.so build/sbx-exec .
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -142,17 +174,18 @@ jobs:
           emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
           # The GPU probe is a measurement, not a gate: its output is the answer (see tests/android/gpu_probe.c).
           script: |
-            adb push sbx_test sbx_bench gpu_probe libsbx_child.so sbx-exec /data/local/tmp/
+            adb push sbx_test sbx_switch_test sbx_bench gpu_probe libsbx_child.so sbx-exec /data/local/tmp/
             adb shell 'uname -a; cat /proc/sys/kernel/seccomp/actions_avail; cd /data/local/tmp && chmod 755 sbx_test gpu_probe sbx-exec && TMPDIR=/data/local/tmp ./sbx_test; echo "exit=$?"' | tee result.txt
             # A test process that dies by a signal leaves its reason here (debuggerd, seccomp audit).
             adb logcat -d | grep -iE 'sbx_test|sbx-exec|F DEBUG|type=1326' | tail -60 || true
+            adb shell 'cd /data/local/tmp && chmod 755 sbx_switch_test && TMPDIR=/data/local/tmp ./sbx_switch_test; echo "switch_exit=$?"' | tee switch.txt
             adb logcat -c || true
             adb shell 'cd /data/local/tmp && ./gpu_probe; echo "probe_exit=$?"' || true
             adb shell 'cd /data/local/tmp && ./gpu_probe --no-seal; echo "probe_exit=$?"' || true
             # The cost of confinement (Droidtop/tracker#791): a measurement, not a gate.
             adb shell 'cd /data/local/tmp && chmod 755 sbx_bench && TMPDIR=/data/local/tmp ./sbx_bench 20000' || true
             adb logcat -d | grep -iE 'gpu_probe|binder|gralloc|mapper|F DEBUG|F libc|seccomp|avc' | tail -60 || true
-            grep -q '^exit=0' result.txt
+            grep -q '^exit=0' result.txt && grep -q '^switch_exit=0' switch.txt
 
   probe-binaries:
     # The test and the GPU probe for both ABIs, as a rolling prerelease, so a rig or a console

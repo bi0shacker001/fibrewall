@@ -45,7 +45,8 @@ endif()
 
 find_package(Threads REQUIRED)
 
-add_library(sbx STATIC src/lockdown.c src/broker.c src/net.c src/zones.c src/spawn.c src/open.c src/attach.c src/contract.c)
+add_library(sbx STATIC src/lockdown.c src/broker.c src/net.c src/zones.c src/spawn.c src/open.c src/attach.c src/contract.c
+            src/switch.c src/view.c)
 target_include_directories(sbx PUBLIC include PRIVATE src)
 target_link_libraries(sbx PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
 target_compile_options(sbx PRIVATE -Wall -Wextra -Werror -fvisibility=hidden)
@@ -86,6 +87,9 @@ if(SBX_TESTS)
   add_executable(sbx_bench tests/sbx_bench.c)
   target_link_libraries(sbx_bench PRIVATE sbx)
   target_compile_options(sbx_bench PRIVATE -Wall -Wextra -Werror -O2)
+  add_executable(sbx_switch_test tests/switch_test.c)
+  target_link_libraries(sbx_switch_test PRIVATE sbx)
+  target_compile_options(sbx_switch_test PRIVATE -Wall -Wextra -Werror)
   add_executable(sbx_test tests/sbx_test.c)
   target_link_libraries(sbx_test PRIVATE sbx)
   # src/ for protocol.h: the broker-protocol harness builds requests in the real wire format.

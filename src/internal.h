@@ -42,6 +42,22 @@ unsigned char *sbx_policy_serialize(const struct sbx_policy *policy, size_t *len
  */
 void sbx_own_file(const char *path);
 
+/* The files sbx_own_file marked, up to max of them; returns how many. */
+unsigned sbx_own_files(const char **out, unsigned max);
+
+/*
+ * A second set of rules for the same broker, used while sbx_policy_use_other
+ * is on. policy takes other. sbx_policy_keep holds policy past the end of its
+ * broker, until sbx_policy_free.
+ */
+void sbx_policy_set_other(struct sbx_policy *policy, struct sbx_policy *other);
+void sbx_policy_use_other(struct sbx_policy *policy, int on);
+void sbx_policy_keep(struct sbx_policy *policy);
+
+/* The forked child's half of sbx_spawn: descriptors, limits, parent-death signal, signal mask. */
+struct sbx_spawn_spec;
+void sbx_child_setup(const struct sbx_spawn_spec *spec, int parent, int *report, int broker_in, int *broker_out);
+
 /* Gives the policy state it owns until it is freed (after its last broker thread): a zone session. */
 void sbx_policy_attach(struct sbx_policy *policy, void *state, void (*release)(void *));
 

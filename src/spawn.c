@@ -87,8 +87,7 @@ static int spec_invalid(const struct sbx_spawn_spec *spec) {
  * was staged, gets the broker's new number. On any failure the errno is
  * reported through report and the child _exits; this returns only on success.
  */
-static void child_setup(const struct sbx_spawn_spec *spec, pid_t parent, int *report,
-                        int broker_in, int *broker_out) {
+void sbx_child_setup(const struct sbx_spawn_spec *spec, int parent, int *report, int broker_in, int *broker_out) {
     unsigned keep = spec->fd_count + (broker_in >= 0 ? 1u : 0u);
     /* Out of the way first: every descriptor to keep goes above everything it could collide with. */
     int high = FIRST_FD + (int) keep + 1;
@@ -157,7 +156,7 @@ int sbx_spawn(const struct sbx_spawn_spec *spec, pid_t *pid_out) {
     if (pid == 0) {
         close(report[0]);
         int rep = report[1];
-        child_setup(spec, parent, &rep, -1, NULL);
+        sbx_child_setup(spec, parent, &rep, -1, NULL);
         char *const empty[] = {NULL};
         execve(spec->path, spec->argv, spec->envp ? spec->envp : empty);
         fail(rep, errno);
@@ -197,7 +196,7 @@ int sbx_spawn_confined(const struct sbx_spawn_spec *spec, int broker_fd,
         close(report[0]);
         int rep = report[1];
         int broker = -1;
-        child_setup(spec, parent, &rep, broker_fd, &broker);
+        sbx_child_setup(spec, parent, &rep, broker_fd, &broker);
         struct sbx_lockdown_options confined = *options;
         confined.flags |= SBX_LOCK_EXEC;
         int locked = sbx_lockdown(broker, &confined);

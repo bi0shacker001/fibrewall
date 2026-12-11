@@ -117,6 +117,8 @@ struct sbx_policy {
     void (*attached_free)(void *);
     int refs;           /* the host's, plus one per broker thread that outlives a request (accept, relays) */
     int folders_by_path;  /* sbx_policy_set_folders_by_path */
+    struct sbx_policy *other;  /* sbx_policy_set_other */
+    int use_other;
 };
 
 static void default_audit(void *context, const struct sbx_access *access, int result) {
@@ -313,6 +315,7 @@ static void gpu_proxy_free(struct gpu_proxy *g);
 void sbx_policy_free(struct sbx_policy *policy) {
     if (!policy) return;
     if (__atomic_sub_fetch(&policy->refs, 1, __ATOMIC_ACQ_REL) > 0) return;
+    sbx_policy_free(policy->other);
     if (policy->attached_free) policy->attached_free(policy->attached);
     gpu_proxy_free(policy->gpu);
     netp_free(policy->netp);
@@ -329,6 +332,14 @@ void sbx_policy_free(struct sbx_policy *policy) {
     free(policy->tree);
     free(policy);
 }
+
+void sbx_policy_set_other(struct sbx_policy *policy, struct sbx_policy *other) { policy->other = other; }
+
+void sbx_policy_use_other(struct sbx_policy *policy, int on) {
+    __atomic_store_n(&policy->use_other, on != 0, __ATOMIC_RELEASE);
+}
+
+void sbx_policy_keep(struct sbx_policy *policy) { policy_hold(policy); }
 
 void sbx_policy_set_decider(struct sbx_policy *policy, sbx_decide_fn decide, void *context) {
     if (!policy) return;
@@ -581,6 +592,14 @@ static void own_find(void) {
     if (dladdr((void *) &sbx_own_file, &info) && info.dli_fname && info.dli_fname[0] == '/') {
         own_install(info.dli_fname);
     }
+}
+
+unsigned sbx_own_files(const char **out, unsigned max) {
+    pthread_once(&own_once, own_find);
+    unsigned count = __atomic_load_n(&own_count, __ATOMIC_ACQUIRE);
+    if (count > max) count = max;
+    for (unsigned i = 0; i < count; i++) out[i] = own_files[i];
+    return count;
 }
 
 /* Whether path is one of them. */
@@ -3076,6 +3095,14 @@ int sbx_broker_prepare(int fd) {
     return setsockopt(fd, SOL_SOCKET, SO_PASSCRED, &on, sizeof(on)) == 0 ? 0 : -errno;
 }
 
+/* The rules in force for this request. Both sets learn the process, so signals work across a switch. */
+static const struct sbx_policy *current_rules(const struct sbx_policy *policy, pid_t pid) {
+    if (!policy->other) return policy;
+    tree_note(policy->tree, pid);
+    tree_note(policy->other->tree, pid);
+    return __atomic_load_n(&policy->use_other, __ATOMIC_ACQUIRE) ? policy->other : policy;
+}
+
 /* Answers fd's requests until the other end closes it. Leaves fd open and the policy to the caller. */
 static void serve_loop(const struct sbx_policy *policy, int fd) {
     struct conn_budget *budget = conn_budget_new();
@@ -3125,8 +3152,8 @@ static void serve_loop(const struct sbx_policy *policy, int fd) {
             }
         }
         if (pid > 0 && !(message.msg_flags & (MSG_TRUNC | MSG_CTRUNC)) && (size_t) n >= sizeof(struct sbx_request)) {
-            serve_request(policy, &incoming.request, incoming.body, (size_t) n - sizeof(struct sbx_request), fds,
-                          fd_count, pid, budget);
+            serve_request(current_rules(policy, pid), &incoming.request, incoming.body,
+                          (size_t) n - sizeof(struct sbx_request), fds, fd_count, pid, budget);
         } else if (fd_count >= 1) {
             /*
              * A message too short to be a request, one whose descriptors or
