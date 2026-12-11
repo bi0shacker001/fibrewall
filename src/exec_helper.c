@@ -374,12 +374,14 @@ static long change_directory_fd(int fd) {
 }
 
 /*
- * connect and bind under SBX_LOCK_UNIX, as lockdown.c's unix_call: the
- * broker decides the address and makes the call on this socket, whether it
- * is a Unix one or (with SBX_LOCK_INET) an inet one.
+ * connect and bind under SBX_LOCK_UNIX or SBX_LOCK_NET_FILTER, as
+ * lockdown.c's unix_call and net_connect: the broker decides the address and
+ * makes the call on this socket, whether it is a Unix one or an inet one.
  */
 static long socket_call(unsigned unix_op, unsigned inet_op, int fd, const char *address, unsigned length) {
-    if (!(lock_flags & SBXE_LOCK_UNIX)) return -38; /* ENOSYS: the brokered network is the full handler's */
+    int filtered = (lock_flags & SBXE_LOCK_NET_FILTER) != 0;
+    /* ENOSYS: the unfiltered brokered network is the full handler's. */
+    if (!(lock_flags & SBXE_LOCK_UNIX) && !filtered) return -38;
     if (!address) return -14;
     if ((int) length < 2 || length > 128 /* sockaddr_storage */) return -22;
     int domain = 0;
@@ -388,6 +390,7 @@ static long socket_call(unsigned unix_op, unsigned inet_op, int fd, const char *
     if (asked < 0) return asked;
     int local = domain == AF_UNIX_;
     if (!local && domain != 2 /* AF_INET */ && domain != 10 /* AF_INET6 */) return -97; /* EAFNOSUPPORT */
+    if (local && filtered && unix_op == SBX_UNIX_BIND) return -13; /* EACCES, as net_bind */
     struct sbx_request request;
     memset(&request, 0, sizeof(request));
     request.version = SBX_PROTOCOL_VERSION;

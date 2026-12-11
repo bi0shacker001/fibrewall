@@ -13,6 +13,7 @@
 #include <netinet/in.h>
 #include <spawn.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -73,10 +74,26 @@ static int sockets(const char *outside) {
     return 0;
 }
 
+/* With the network filtered: the port a rule names is reached, another is refused. */
+static int filtered_connect(const char *ports) {
+    int allowed = 0, other = 0;
+    CHECK(70, sscanf(ports, "%d %d", &allowed, &other) == 2);
+    struct sockaddr_in to = {.sin_family = AF_INET, .sin_addr = {.s_addr = htonl(INADDR_LOOPBACK)}};
+    to.sin_port = htons((unsigned short) allowed);
+    int client = socket(AF_INET, SOCK_STREAM, 0);
+    CHECK(71, client >= 0 && connect(client, (struct sockaddr *) &to, sizeof(to)) == 0);
+    close(client);
+    to.sin_port = htons((unsigned short) other);
+    client = socket(AF_INET, SOCK_STREAM, 0);
+    CHECK(72, client >= 0 && connect(client, (struct sockaddr *) &to, sizeof(to)) < 0 && errno == EACCES);
+    close(client);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc != 3 && argc != 4) return 2;
     CHECK(10, chdir(argv[1]) == 0);
-    if (argc == 4) return sockets(argv[2]);
+    if (argc == 4) return strcmp(argv[3], "filtered") == 0 ? filtered_connect(argv[2]) : sockets(argv[2]);
     CHECK(11, mkdir("made", 0755) == 0);
     int fd = open("made/first", O_CREAT | O_WRONLY | O_TRUNC, 0644);
     CHECK(12, fd >= 0 && write(fd, "text\n", 5) == 5 && close(fd) == 0);

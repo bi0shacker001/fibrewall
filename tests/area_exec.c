@@ -634,10 +634,23 @@ static int static_program_check(const char *self, const char *helper, const char
     int failed = 0;
     /*
      * Once plain, once with the network filtered (which pins the broker's
-     * descriptor across each exec), once with brokered sockets.
+     * descriptor across each exec), once with brokered sockets, and once
+     * connecting under a network rule.
      */
-    for (int mode = 0; mode <= 2; mode++) {
-        int filtered = mode == 1, brokered = mode == 2;
+    for (int mode = 0; mode <= 3; mode++) {
+        int ruled = mode == 3;
+        int filtered = mode == 1 || ruled, brokered = mode == 2;
+        /* Two listeners outside; the rule names the first. */
+        int listeners[2] = {-1, -1};
+        int ports[2] = {0, 0};
+        for (int i = 0; ruled && i < 2; i++) {
+            struct sockaddr_in at = {.sin_family = AF_INET, .sin_addr = {.s_addr = htonl(INADDR_LOOPBACK)}};
+            socklen_t length = sizeof(at);
+            listeners[i] = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+            if (listeners[i] < 0 || bind(listeners[i], (struct sockaddr *) &at, length) != 0 ||
+                listen(listeners[i], 4) != 0 || getsockname(listeners[i], (struct sockaddr *) &at, &length) != 0) return 1;
+            ports[i] = ntohs(at.sin_port);
+        }
         int pair[2];
         if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair) != 0) return 1;
         struct sbx_policy *policy = sbx_policy_new();
@@ -646,6 +659,13 @@ static int static_program_check(const char *self, const char *helper, const char
         sbx_policy_add(policy, save, SBX_READ | SBX_WRITE);
         sbx_policy_add(policy, secret, SBX_DENY);
         if (brokered) sbx_policy_set_net(policy, SBX_NET_CONNECT | SBX_NET_LISTEN);
+        char numbers[32];
+        snprintf(numbers, sizeof(numbers), "%d %d", ports[0], ports[1]);
+        if (ruled) {
+            char line[64];
+            snprintf(line, sizeof(line), "allow out tcp loopback port %d", ports[0]);
+            if (sbx_policy_net_rule(policy, line) != 0) return 1;
+        }
         if (sbx_broker_start(policy, pair[0]) != 0) return 1;
         unsigned flags = SBX_LOCK_CONTAIN;
         if (brokered) flags = (flags & ~SBX_LOCK_SOCKETS) | SBX_LOCK_UNIX | SBX_LOCK_INET;
@@ -660,7 +680,7 @@ static int static_program_check(const char *self, const char *helper, const char
         if (child == 0) {
             struct sbx_lockdown_options options = {.flags = flags, .exec_helper = helper, .child_library = library};
             if (sbx_lockdown(pair[1], &options) != 0) _exit(120);
-            char *argv[] = {program, save, key, brokered ? "sockets" : NULL, NULL};
+            char *argv[] = {program, save, ruled ? numbers : key, ruled ? "filtered" : brokered ? "sockets" : NULL, NULL};
             char *envp[] = {"PATH=/usr/bin:/bin", NULL};
             execve(program, argv, envp);
             _exit(121);
@@ -668,10 +688,12 @@ static int static_program_check(const char *self, const char *helper, const char
         int status = 0;
         waitpid(child, &status, 0);
         close(pair[1]);
+        for (int i = 0; ruled && i < 2; i++) close(listeners[i]);
         int code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
         char name[200];
         snprintf(name, sizeof(name), "static: %s from a statically linked program%s (exit %d)",
-                 brokered ? "brokered sockets" : "files, folders and exec", filtered ? ", network filtered" : "", code);
+                 ruled ? "connects follow the rules" : brokered ? "brokered sockets" : "files, folders and exec",
+                 filtered ? ", network filtered" : "", code);
         EXPECT(code == 0, name);
         failed |= code != 0;
     }
