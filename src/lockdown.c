@@ -1493,10 +1493,20 @@ struct kernel_sigaction {
  * filter, or here with SBX_LOCK_EXEC (whose filter lets one through the
  * trampoline for sbx_adopt): bionic installs debuggerd's for SIGSYS, which
  * would end the process on the next trapped call.
+ *
+ * With SBX_LOCK_EXEC, asking for SIGSYS's default answers success and changes
+ * nothing: libuv (so Node) and others reset every signal before they run a
+ * program, and give up when one refuses. exec resets the handler anyway.
  */
 static long sigaction_call(long signal_number, const void *action, void *old, unsigned long size) {
     if (size != sizeof(uint64_t)) return -EINVAL;
-    if (action != NULL && signal_number == SIGSYS) return -EPERM;
+    if (action != NULL && signal_number == SIGSYS) {
+        struct kernel_sigaction asked;
+        memcpy(&asked, action, sizeof(asked));
+        if (!(lock_flags & SBX_LOCK_EXEC) || asked.handler != SIG_DFL) return -EPERM;
+        if (old != NULL) memset(old, 0, sizeof(asked));
+        return 0;
+    }
     if (action == NULL) return through(__NR_rt_sigaction, signal_number, 0, (long) old, (long) size, 0, 0);
     struct kernel_sigaction copy;
     memcpy(&copy, action, sizeof(copy));
@@ -1634,7 +1644,8 @@ static long exec_call(int dirfd, const char *path, char *const *argv, char *cons
     }
     /* The helper's descriptors, kept across the exec; every other one of ours is close-on-exec. */
     int kept[4] = {
-        fcntl(broker, F_DUPFD, 3),
+        /* With SBX_LOCK_NET_FILTER the filter passes sendmsg on this one number only, so it is handed on in place. */
+        net_filter ? (fcntl(broker, F_SETFD, 0) == 0 ? broker : -1) : fcntl(broker, F_DUPFD, 3),
         /* A current directory held by path has no descriptor to give: the new program starts in "/" (sbx.h). */
         (int) through(__NR_fcntl, held_path(AT_FDCWD) ? held_root : current_directory(), F_DUPFD, 3, 0, 0, 0),
         fcntl((int) target, F_DUPFD, 3),
@@ -1673,7 +1684,7 @@ static long exec_call(int dirfd, const char *path, char *const *argv, char *cons
         result = through(__NR_execveat, kept[3], (long) "", (long) args, (long) env, AT_EMPTY_PATH, 0);
     }
     for (int i = 0; i < 4; i++) {
-        if (kept[i] >= 0) close(kept[i]);
+        if (kept[i] >= 0 && kept[i] != broker) close(kept[i]);
     }
     munmap(space, size);
     return result;

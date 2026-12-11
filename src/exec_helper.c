@@ -290,7 +290,12 @@ static long trampoline(long nr, long a0, long a1, long a2, long a3, long a4, lon
  */
 static long sigaction_call(long signal_number, const struct kernel_sigaction *action, void *old, unsigned long size) {
     if (size != sizeof(uint64_t)) return -22;
-    if (action && signal_number == SIGSYS_) return -1; /* EPERM */
+    if (action && signal_number == SIGSYS_) {
+        /* The default is accepted and ignored (lockdown.c, sigaction_call). */
+        if (action->handler != 0) return -1; /* EPERM */
+        if (old) memset(old, 0, sizeof(*action));
+        return 0;
+    }
     if (!action) return trampoline(NR_rt_sigaction, signal_number, 0, (long) old, (long) size, 0, 0);
     struct kernel_sigaction copy = *action;
     copy.mask &= ~SIGSYS_BIT_;

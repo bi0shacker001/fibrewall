@@ -673,6 +673,49 @@ static int program_tree_check(const char *self) {
         }
         failed |= code != 0 || execs < 6;
     }
+    /* The same tree with the network filtered: each exec must keep the broker where the filter expects it. */
+    {
+        int pair[2];
+        if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair) != 0) return 1;
+        struct sbx_policy *filtered = sbx_policy_new();
+        sbx_policy_add(filtered, "/", SBX_READ);
+        sbx_policy_add(filtered, "/dev/null", SBX_READ | SBX_WRITE);
+        sbx_policy_add(filtered, secret, SBX_DENY);
+        if (sbx_broker_start(filtered, pair[0]) != 0) return 1;
+        unsigned flags = (SBX_LOCK_CONTAIN & ~SBX_LOCK_SOCKETS) | SBX_LOCK_NET_BROKERED | SBX_LOCK_NET_FILTER;
+        int code = run_tree(shell, helper, library, pair[1], flags, 1, NULL);
+        close(pair[1]);
+        char name[200];
+        snprintf(name, sizeof(name), "tree: the same with the network filtered (exit %d)", code);
+        EXPECT(code == 0, name);
+        failed |= code != 0;
+    }
+    /* A program that resets every signal before it runs another, as libuv does. */
+    {
+        int pair[2];
+        if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair) != 0) return 1;
+        struct sbx_policy *open_policy = sbx_policy_new();
+        sbx_policy_add(open_policy, "/", SBX_READ);
+        if (sbx_broker_start(open_policy, pair[0]) != 0) return 1;
+        fflush(stdout);
+        pid_t child = fork();
+        if (child == 0) {
+            struct sbx_lockdown_options options = {.flags = SBX_LOCK_CONTAIN, .exec_helper = helper, .child_library = library};
+            if (sbx_lockdown(pair[1], &options) != 0) _exit(1);
+            if (signal(SIGSYS, SIG_DFL) == SIG_ERR) _exit(2);
+            if (open(shell, O_RDONLY) < 0) _exit(3);  /* still trapped and answered */
+            if (signal(SIGSYS, SIG_IGN) != SIG_ERR) _exit(4);
+            _exit(0);
+        }
+        int status = 0;
+        waitpid(child, &status, 0);
+        close(pair[1]);
+        int code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+        char name[200];
+        snprintf(name, sizeof(name), "tree: resetting SIGSYS to its default is accepted and changes nothing (exit %d)", code);
+        EXPECT(code == 0, name);
+        failed |= code != 0;
+    }
     /* The first process attached by libsbx_child.so from the environment, as a host starts Wine. */
     char broker_path[400];
     snprintf(broker_path, sizeof(broker_path), "%s/tree.sock", root);
