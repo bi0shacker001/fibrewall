@@ -1,0 +1,42 @@
+name: profile
+
+# Where confinement spends its time. Runs on branches named perf/*.
+on:
+  push:
+    branches: ['perf/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  profile:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq strace "linux-tools-$(uname -r)" || sudo apt-get install -y -qq strace linux-tools-azure
+      - name: Build, as configured by default and optimized
+        run: |
+          nproc
+          cmake -S . -B build-default && cmake --build build-default -j
+          cmake -S . -B build-opt -DCMAKE_BUILD_TYPE=RelWithDebInfo && cmake --build build-opt -j
+      - name: Benchmark, default build
+        run: TMPDIR="$RUNNER_TEMP" ./build-default/sbx_bench 100000
+      - name: Benchmark, optimized build
+        run: TMPDIR="$RUNNER_TEMP" ./build-opt/sbx_bench 100000
+      - name: Benchmark, optimized, one CPU
+        run: TMPDIR="$RUNNER_TEMP" taskset -c 0 ./build-opt/sbx_bench 20000
+      - name: System calls the broker makes
+        run: TMPDIR="$RUNNER_TEMP" strace -c -o broker.txt ./build-opt/sbx_bench 20000 && cat broker.txt
+      - name: CPU profile
+        continue-on-error: true
+        run: |
+          PERF=$(ls /usr/lib/linux-tools*/*/perf | tail -1)
+          sudo TMPDIR="$RUNNER_TEMP" "$PERF" record -a -g -e cpu-clock -F 4000 -o perf.data -- ./build-opt/sbx_bench 100000
+          echo "== by program and library"
+          sudo "$PERF" report -i perf.data --no-children -g none --comm sbx_bench --sort dso | head -30
+          echo "== hottest functions"
+          sudo "$PERF" report -i perf.data --no-children -g none --comm sbx_bench --sort sym,dso | head -70

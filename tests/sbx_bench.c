@@ -19,6 +19,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,6 +32,7 @@
 
 #define PER_DIRECTORY 1000
 #define REPEAT 20000
+#define PARALLEL 8
 
 static double now_us(void) {
     struct timespec t;
@@ -66,6 +68,17 @@ static int make_tree(void) {
     return 0;
 }
 
+static void *stat_repeatedly(void *argument) {
+    long *errors = argument;
+    char path[600];
+    struct stat st;
+    file_name(0, path, sizeof(path));
+    for (int i = 0; i < REPEAT; i++) {
+        if (stat(path, &st) != 0) __atomic_add_fetch(errors, 1, __ATOMIC_RELAXED);
+    }
+    return NULL;
+}
+
 /* The measurements one process makes, natively or confined; microseconds per call. */
 struct numbers {
     double readlink_self;  /* readlink of /proc/self/fd/N: native, or answered in the handler (the trap alone) */
@@ -74,6 +87,7 @@ struct numbers {
     double walk_open;      /* open and close of every file */
     double walk_list;      /* opendir, readdir and closedir of every folder */
     double walk_list_stat; /* every file's metadata a folder at a time: readdir and fstatat, or sbx_list_stat */
+    double stat_parallel;  /* stat from PARALLEL threads at once: wall time per call, all threads counted */
     long errors;
 };
 
@@ -93,6 +107,13 @@ static void measure(struct numbers *n, int confined) {
         if (stat(path, &st) != 0) n->errors++;
     }
     n->stat_one = (now_us() - t) / REPEAT;
+    pthread_t threads[PARALLEL];
+    int started = 0;
+    t = now_us();
+    while (started < PARALLEL && pthread_create(&threads[started], NULL, stat_repeatedly, &n->errors) == 0) started++;
+    for (int i = 0; i < started; i++) pthread_join(threads[i], NULL);
+    if (started != PARALLEL) n->errors++;
+    n->stat_parallel = started ? (now_us() - t) / ((double) REPEAT * started) : 0;
     t = now_us();
     for (long i = 0; i < files; i++) {
         file_name(i, path, sizeof(path));
@@ -214,6 +235,7 @@ int main(int argc, char **argv) {
     } rows[] = {
         {"readlink /proc/self/fd/1 (trap alone)", native.readlink_self, confined.readlink_self},
         {"stat of one file, repeated (brokered)", native.stat_one, confined.stat_one},
+        {"stat from 8 threads at once (per call)", native.stat_parallel, confined.stat_parallel},
         {"walk: stat every file", native.walk_stat, confined.walk_stat},
         {"walk: open and close every file", native.walk_open, confined.walk_open},
         {"walk: list every folder (per folder)", native.walk_list, confined.walk_list},
