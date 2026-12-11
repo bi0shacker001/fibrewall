@@ -347,6 +347,8 @@ static char *exec_environment[] = {"SBX_EXEC_TEST=kept", "ASAN_OPTIONS=detect_le
  * Runs in each image of the chain: argv is self, "--exec-child", the
  * generations left, the library, the secret folder and the first pid.
  */
+static void own_sigsys_handler(int signal_number) { (void) signal_number; }
+
 static int exec_child_main(int argc, char **argv) {
     if (argc < 7) return 2;
     const char *self = argv[0], *library = argv[3], *secret_folder = argv[4], *not_executable = argv[6];
@@ -369,7 +371,7 @@ static int exec_child_main(int argc, char **argv) {
     /* As bionic's linker does for debuggerd: a program's own SIGSYS handler is refused, and ours stays. */
     struct sigaction theirs;
     memset(&theirs, 0, sizeof(theirs));
-    theirs.sa_handler = SIG_DFL;
+    theirs.sa_handler = own_sigsys_handler;
     errno = 0;
     snprintf(name, sizeof(name), "exec %d: a program's own SIGSYS handler refused (EPERM)", left);
     EXPECT(sigaction(SIGSYS, &theirs, NULL) < 0 && errno == EPERM, name);

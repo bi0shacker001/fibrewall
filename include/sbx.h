@@ -200,6 +200,8 @@ int sbx_open(const char *path, unsigned flags, sbx_handle *out);
  * broker and sbx_lockdown_options.exec_helper and .child_library; not with
  * SBX_LOCK_PASSTHROUGH. A program's own SIGSYS handler is refused (EPERM)
  * as without it; the library installs each new image's handler itself.
+ * Asking for SIGSYS's default answers success and changes nothing, since
+ * libuv and others reset every signal before they run a program.
  */
 #define SBX_LOCK_EXEC 0x1000u
 /*
