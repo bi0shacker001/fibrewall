@@ -35,6 +35,13 @@ extern int sbx_trace_fault_frame_pointers_only;
  */
 unsigned char *sbx_policy_serialize(const struct sbx_policy *policy, size_t *len);
 
+/*
+ * Marks a file as part of the sandbox: no policy and no decider can let a
+ * confined process write, replace or move it. The host program and the
+ * helpers beside it are marked without being asked.
+ */
+void sbx_own_file(const char *path);
+
 /* Gives the policy state it owns until it is freed (after its last broker thread): a zone session. */
 void sbx_policy_attach(struct sbx_policy *policy, void *state, void (*release)(void *));
 

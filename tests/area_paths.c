@@ -335,6 +335,57 @@ static int protected_check(void) {
     return !(WIFEXITED(status) && WEXITSTATUS(status) == 0);
 }
 
+/* ---- The sandbox's own files cannot be changed, however much the policy gives. ---- */
+static int allow_everything(void *context, const struct sbx_access *access) {
+    (void) context;
+    (void) access;
+    return 0;
+}
+
+static int own_files_check(void) {
+    char self[PATH_MAX], folder[PATH_MAX], above[PATH_MAX], helper[PATH_MAX + 32], library[PATH_MAX + 32];
+    char moved[PATH_MAX + 32], beside[PATH_MAX + 32];
+    ssize_t n = readlink("/proc/self/exe", self, sizeof(self) - 1);
+    if (n < 0) return 1;
+    self[n] = '\0';
+    strcpy(folder, self);
+    *strrchr(folder, '/') = '\0';
+    strcpy(above, folder);
+    *strrchr(above, '/') = '\0';
+    snprintf(helper, sizeof(helper), "%s/sbx-exec", folder);
+    snprintf(library, sizeof(library), "%s/libsbx_child.so", folder);
+    snprintf(moved, sizeof(moved), "%s-moved", folder);
+    snprintf(beside, sizeof(beside), "%s/own-files-neighbour", folder);
+    int pair[2];
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair) != 0) return 1;
+    struct sbx_policy *policy = sbx_policy_new();
+    sbx_policy_add(policy, above[0] ? above : "/", SBX_READ | SBX_WRITE);
+    sbx_policy_set_decider(policy, allow_everything, NULL);
+    if (sbx_broker_start(policy, pair[0]) != 0) return 1;
+    fflush(stdout);
+    pid_t child = fork();
+    if (child == 0) {
+        struct sbx_lockdown_options options = {.flags = SBX_LOCK_PATHOPS};
+        if (sbx_lockdown(pair[1], &options) != 0) _exit(2);
+        int before = failures;
+        EXPECT(refused(open(self, O_WRONLY)), "own files: the host program cannot be written");
+        EXPECT(refused(open(helper, O_WRONLY)), "own files: nor the exec helper");
+        EXPECT(refused(open(library, O_WRONLY)), "own files: nor the child library");
+        EXPECT(refused(unlink(helper)), "own files: the helper cannot be removed");
+        EXPECT(refused(rename(folder, moved)), "own files: nor their folder moved aside");
+        int fd = open(beside, O_WRONLY | O_CREAT, 0644);
+        EXPECT(fd >= 0, "own files: another file beside them is ordinary");
+        if (fd >= 0) close(fd);
+        unlink(beside);
+        fflush(stdout);
+        _exit(failures != before);
+    }
+    int status = 0;
+    waitpid(child, &status, 0);
+    close(pair[1]);
+    return !(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+}
+
 static int pathops_check(void) {
     int pair[2];
     if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair) != 0) return 1;

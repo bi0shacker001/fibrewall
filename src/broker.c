@@ -38,6 +38,7 @@
 #include "net.h"
 
 #include <dirent.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -524,6 +525,84 @@ static const struct rule *matching_rule(const struct sbx_policy *policy, const c
     return best;
 }
 
+/*
+ * ---- The sandbox's own files ----
+ *
+ * A process that could rewrite the broker's program, the exec helper or the
+ * child library would decide its own rules at the next start, however wide or
+ * narrow today's are. So they are read-only whatever the policy says.
+ */
+#define OWN_FILES_MAX 16
+static char *own_files[OWN_FILES_MAX];
+static unsigned own_count;
+static pthread_mutex_t own_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_once_t own_once = PTHREAD_ONCE_INIT;
+
+void sbx_own_file(const char *path) {
+    if (!path) return;
+    char *real = realpath(path, NULL);
+    /* Not there yet: still kept, so nothing can be planted under its name. */
+    if (!real && path[0] == '/') real = strdup(path);
+    if (!real) return;
+    pthread_mutex_lock(&own_lock);
+    unsigned count = own_count;
+    unsigned i = 0;
+    while (i < count && strcmp(own_files[i], real) != 0) i++;
+    if (i == count && count < OWN_FILES_MAX) {
+        own_files[count] = real;
+        __atomic_store_n(&own_count, count + 1, __ATOMIC_RELEASE);
+    } else {
+        free(real);
+    }
+    pthread_mutex_unlock(&own_lock);
+}
+
+/* A program or library, and the helpers installed beside it. */
+static void own_install(const char *path) {
+    char *real = realpath(path, NULL);
+    if (!real) return;
+    sbx_own_file(real);
+    char *slash = strrchr(real, '/');
+    if (slash) {
+        static const char *const helpers[] = {"sbx-exec", "libsbx_child.so"};
+        for (size_t i = 0; i < sizeof(helpers) / sizeof(helpers[0]); i++) {
+            char beside[SBX_PATH_MAX];
+            int n = snprintf(beside, sizeof(beside), "%.*s/%s", (int) (slash - real), real, helpers[i]);
+            if (n > 0 && (size_t) n < sizeof(beside)) sbx_own_file(beside);
+        }
+    }
+    free(real);
+}
+
+static void own_find(void) {
+    own_install("/proc/self/exe");
+    /* The library's own object, when it is not part of the program. */
+    Dl_info info;
+    if (dladdr((void *) &sbx_own_file, &info) && info.dli_fname && info.dli_fname[0] == '/') {
+        own_install(info.dli_fname);
+    }
+}
+
+/* Whether path is one of them. */
+static int is_own_file(const char *path) {
+    pthread_once(&own_once, own_find);
+    unsigned count = __atomic_load_n(&own_count, __ATOMIC_ACQUIRE);
+    for (unsigned i = 0; i < count; i++) {
+        if (strcmp(own_files[i], path) == 0) return 1;
+    }
+    return 0;
+}
+
+/* Whether one of them lies under path. */
+static int holds_own_file(const char *path, size_t length) {
+    pthread_once(&own_once, own_find);
+    unsigned count = __atomic_load_n(&own_count, __ATOMIC_ACQUIRE);
+    for (unsigned i = 0; i < count; i++) {
+        if (strlen(own_files[i]) > length && within(own_files[i], path, length)) return 1;
+    }
+    return 0;
+}
+
 /* What the rules allow on a normalised absolute path for the process pid: a mode, LOOKUP, or SBX_DENY. */
 static unsigned allowed(const struct sbx_policy *policy, const char *path, pid_t pid) {
     if (strncmp(path, "/proc/", 6) == 0) {
@@ -536,7 +615,7 @@ static unsigned allowed(const struct sbx_policy *policy, const char *path, pid_t
         }
     }
     const struct rule *rule = matching_rule(policy, path);
-    if (rule) return rule->mode;
+    if (rule) return is_own_file(path) ? rule->mode & ~(unsigned) SBX_WRITE : rule->mode;
     size_t path_len = strlen(path);
     for (size_t i = 0; i < policy->count; i++) {
         if (within(policy->rules[i].path, path, path_len)) return LOOKUP;
@@ -902,6 +981,8 @@ static int decide(struct check *c, const char *base, const char *raw, size_t len
         int answer = ask_decider(c->policy, &access);
         if (answer != SBX_KEEP) result = answer > 0 ? -EACCES : answer;
     }
+    /* Nobody can grant this, the decider included. */
+    if (need != LOOKUP && (need & SBX_WRITE) && is_own_file(decided)) result = -EACCES;
     /* A refusal never says whether the path exists; an allowed path that does not resolve says why. */
     if (result == 0 && resolved != 0) result = resolved;
     audit(c, need, result);
@@ -920,7 +1001,7 @@ static int holds_protected(const struct sbx_policy *policy, const char *path) {
         const struct rule *r = &policy->rules[i];
         if (r->length > length && !(r->mode & SBX_WRITE) && within(r->path, path, length)) return 1;
     }
-    return 0;
+    return holds_own_file(path, length);
 }
 
 /* After decide allowed writing c's path: refused as well when the name itself must stay where it is. */

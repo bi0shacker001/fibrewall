@@ -1,7 +1,7 @@
 # sandbox: a process sandbox library (seccomp lockdown + syscall broker).
 # Copyright (C) 2026 the sandbox authors. GPL-3.0-or-later.
 cmake_minimum_required(VERSION 3.18)
-project(fibrewall VERSION 0.6.4 LANGUAGES C)
+project(fibrewall VERSION 0.6.5 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -47,7 +47,7 @@ find_package(Threads REQUIRED)
 
 add_library(sbx STATIC src/lockdown.c src/broker.c src/net.c src/zones.c src/spawn.c src/open.c src/attach.c src/contract.c)
 target_include_directories(sbx PUBLIC include PRIVATE src)
-target_link_libraries(sbx PUBLIC Threads::Threads)
+target_link_libraries(sbx PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
 target_compile_options(sbx PRIVATE -Wall -Wextra -Werror -fvisibility=hidden)
 set_target_properties(sbx PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
@@ -115,7 +115,7 @@ if(SBX_FUZZ)
   target_include_directories(fuzz_broker PRIVATE src include)
   target_compile_options(fuzz_broker PRIVATE -g -O1 -fno-omit-frame-pointer -fsanitize=fuzzer,address,undefined)
   target_link_options(fuzz_broker PRIVATE -fsanitize=fuzzer,address,undefined)
-  target_link_libraries(fuzz_broker PRIVATE Threads::Threads)
+  target_link_libraries(fuzz_broker PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
 endif()
 
 # The native-kind feasibility probe: GPU drawing from a locked-down process with no ART (Android only).

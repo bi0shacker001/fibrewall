@@ -13,6 +13,7 @@
  */
 #define _GNU_SOURCE
 #include "sbx.h"
+#include "internal.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -179,6 +180,9 @@ int sbx_spawn_confined(const struct sbx_spawn_spec *spec, int broker_fd,
     if (spec_invalid(spec) || broker_fd < 0 || !options || !options->exec_helper || !options->child_library) {
         return -EINVAL;
     }
+    /* Wherever the host keeps them, the program must not change them. */
+    sbx_own_file(options->exec_helper);
+    sbx_own_file(options->child_library);
     int report[2];
     if (pipe2(report, O_CLOEXEC) != 0) return -errno;
     pid_t parent = getpid();

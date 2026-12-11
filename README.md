@@ -74,6 +74,9 @@ Not built yet:
 
 ### Releases
 
+- **v0.6.5** (2026-12-12): the sandbox protects itself. A confined process can
+  never write, replace or move the host program, `sbx-exec` or
+  `libsbx_child.so`, whatever the policy grants or the decider answers.
 - **v0.6.4** (2026-12-12):
   - Statically linked programs can open and connect sockets when the network is filtered by rules; they got `ENOSYS`. Names still need a proxy: their UDP lookups are not answered.
 
