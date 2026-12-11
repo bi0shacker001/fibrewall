@@ -1,0 +1,27 @@
+name: view-prototype
+
+# The filesystem-view sandbox prototype, on branches named proto/*.
+on:
+  push:
+    branches: ['proto/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  view:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Allow user namespaces (Ubuntu restricts them by default)
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Build
+        run: cc -O2 -Wall -Wextra -Werror -o view prototypes/view.c
+      - name: Switch between idle and active, and time both
+        run: TMPDIR="$RUNNER_TEMP" ./view
+      - name: The current sandbox, for comparison
+        run: |
+          cmake -S . -B build -DSBX_TESTS=ON
+          cmake --build build -j --target sbx_bench
+          TMPDIR="$RUNNER_TEMP" ./build/sbx_bench 20000
