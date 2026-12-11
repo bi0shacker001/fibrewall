@@ -24,6 +24,23 @@ struct sbx_switch {
     int ended;
 };
 
+/* Whether path is folder or inside it. */
+static int at_or_inside(const char *path, const char *folder) {
+    size_t n = strlen(folder);
+    if (strcmp(folder, "/") == 0) return 1;
+    return strncmp(path, folder, n) == 0 && (path[n] == '\0' || path[n] == '/');
+}
+
+/* Whether the restrictions take path away: what the nearest one around it says. */
+static int restricted_away(const struct sbx_switch_config *config, const char *path) {
+    const struct sbx_restriction *nearest = NULL;
+    for (size_t i = 0; i < config->restriction_count; i++) {
+        const struct sbx_restriction *r = &config->restrictions[i];
+        if (at_or_inside(path, r->path) && (!nearest || strlen(r->path) > strlen(nearest->path))) nearest = r;
+    }
+    return nearest && nearest->mode == SBX_DENY;
+}
+
 /* Everything, less what is protected and hidden; and the restrictions when asked for. */
 static int broker_rules(const struct sbx_switch_config *config, int restricted, struct sbx_policy **out) {
     struct sbx_policy *policy = sbx_policy_new();
@@ -34,6 +51,8 @@ static int broker_rules(const struct sbx_switch_config *config, int restricted, 
     }
     /* Added last, so a restriction naming the same path cannot widen them. */
     for (size_t i = 0; !error && i < config->protect_count; i++) {
+        /* Protecting a path must not bring it back where the restrictions hide it. */
+        if (restricted && restricted_away(config, config->protect[i])) continue;
         error = sbx_policy_add(policy, config->protect[i], SBX_READ);
     }
     for (size_t i = 0; !error && i < config->hide_count; i++) {

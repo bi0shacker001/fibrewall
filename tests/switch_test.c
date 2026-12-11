@@ -37,10 +37,10 @@
 extern char **environ;
 
 static int failures;
-static char base[256];
+static char base[PATH_MAX];
 
 static char *under(const char *name) {
-    static char paths[16][512];
+    static char paths[16][PATH_MAX + 64];
     static int next;
     char *p = paths[next++ % 16];
     snprintf(p, sizeof(paths[0]), "%s/%s", base, name);
@@ -103,7 +103,7 @@ static void make_tree(void) {
     }
     /* The rules compare resolved paths. */
     char real[PATH_MAX];
-    if (realpath(base, real)) snprintf(base, sizeof(base), "%s", real);
+    if (realpath(base, real)) memcpy(base, real, strlen(real) + 1);
     const char *folders[] = {"secret", "locked", "home", "home/project", "home/other", "tools", "hidden"};
     for (size_t i = 0; i < sizeof(folders) / sizeof(folders[0]); i++) mkdir(under(folders[i]), 0755);
     write_file(under("secret/file"), "secret");
@@ -119,7 +119,8 @@ static void scenario(int backend, const char *name, const char *self, const char
     char helper[PATH_MAX + 32], library[PATH_MAX + 32];
     snprintf(helper, sizeof(helper), "%s/sbx-exec", folder);
     snprintf(library, sizeof(library), "%s/libsbx_child.so", folder);
-    const char *protect[] = {under("tools/launcher")};
+    /* secret/file is protected too, which must not make it readable where the restrictions hide it. */
+    const char *protect[] = {under("tools/launcher"), under("secret/file")};
     const char *hide[] = {under("hidden")};
     struct sbx_restriction restrictions[] = {
         {under("home/project"), SBX_READ | SBX_WRITE},
@@ -129,7 +130,7 @@ static void scenario(int backend, const char *name, const char *self, const char
     };
     struct sbx_switch_config config = {
         .protect = protect,
-        .protect_count = 1,
+        .protect_count = 2,
         .hide = hide,
         .hide_count = 1,
         .restrictions = restrictions,

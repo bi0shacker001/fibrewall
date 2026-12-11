@@ -333,6 +333,11 @@ static int setup(struct view *v) {
     for (unsigned i = 0; !error && i < own_count; i++) {
         if (access(own[i], F_OK) == 0) error = protect_path(own[i]);
     }
+    /* The two programs the other backend loads: the same files, kept the same way. */
+    const char *beside[] = {config->exec_helper, config->child_library};
+    for (unsigned i = 0; !error && i < 2; i++) {
+        if (beside[i] && access(beside[i], F_OK) == 0) error = protect_path(beside[i]);
+    }
     for (size_t i = 0; !error && i < config->hide_count; i++) {
         /* Nothing there is nothing to hide. */
         if (access(config->hide[i], F_OK) == 0) error = cover(config->hide[i], 0);
@@ -343,6 +348,11 @@ static int setup(struct view *v) {
 
 /* Runs until the program ends, doing what the host asks; ends with the program's status. */
 static void supervise(struct view *v, int control, pid_t program) {
+    /* A terminal signals the whole group. What it means is the program's to decide, not the supervisor's. */
+    signal(SIGINT, SIG_IGN);
+    signal(SIGQUIT, SIG_IGN);
+    signal(SIGHUP, SIG_IGN);
+    signal(SIGTERM, SIG_IGN);
     for (;;) {
         int status = 0;
         if (waitpid(program, &status, WNOHANG) == program) {
