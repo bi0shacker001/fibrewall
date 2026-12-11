@@ -36,6 +36,7 @@
 #include "sbx.h"
 #include "protocol.h"
 #include "exec_shared.h"
+#include "spin.h"
 #include "internal.h"
 
 #include <errno.h>
@@ -592,7 +593,7 @@ static long exchange_parts(struct sbx_request *request, const int *extra, int ex
     answer_message.msg_control = back_control.buffer;
     answer_message.msg_controllen = sizeof(back_control.buffer);
     ssize_t received;
-    do received = recvmsg(answer[0], &answer_message, keep_open ? 0 : MSG_CMSG_CLOEXEC);
+    do received = sbx_recv_soon(answer[0], &answer_message, keep_open ? 0 : MSG_CMSG_CLOEXEC, SBX_CLIENT_SPIN_NS);
     while (received < 0 && errno == EINTR);
     close(answer[0]);
     for (struct cmsghdr *c = CMSG_FIRSTHDR(&answer_message); c; c = CMSG_NXTHDR(&answer_message, c)) {

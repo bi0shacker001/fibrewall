@@ -36,6 +36,7 @@
 #include "protocol.h"
 #include "internal.h"
 #include "net.h"
+#include "spin.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -3021,7 +3022,7 @@ static void serve_loop(const struct sbx_policy *policy, int fd) {
         message.msg_iovlen = 1;
         message.msg_control = control.buffer;
         message.msg_controllen = sizeof(control.buffer);
-        ssize_t n = recvmsg(fd, &message, MSG_CMSG_CLOEXEC);
+        ssize_t n = sbx_recv_soon(fd, &message, MSG_CMSG_CLOEXEC, SBX_BROKER_SPIN_NS);
         if (n < 0 && errno == EINTR) continue;
         if (n <= 0) break;
         int fds[SBX_FDS_MAX];
