@@ -74,6 +74,10 @@ Not built yet:
 
 ### Releases
 
+- **v0.6.3** (2026-12-11):
+  - Security: a read-only or denied rule inside a writable one could be got around by renaming a folder above it, or by renaming or linking another folder into that name. Both are now refused. Hosts that nest such rules should update.
+  - Statically linked programs can `connect` and `bind` with `SBX_LOCK_UNIX`, so they keep their network when Unix sockets are brokered.
+
 - **v0.6.2** (2026-12-11): fixes for running whole program trees (shells, Node, Codex) confined:
   - With `SBX_LOCK_NET_FILTER`, programs can be exec'd again: the broker's descriptor keeps its number across the exec.
   - `signal(SIGSYS, SIG_DFL)` succeeds and changes nothing, so libuv (Node) can start programs.
