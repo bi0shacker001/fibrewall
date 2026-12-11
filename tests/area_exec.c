@@ -363,6 +363,10 @@ static int exec_child_main(int argc, char **argv) {
     EXPECT(!getenv("SBX_ADOPT") && !getenv("SBX_EXEC_HELPER_FD") && !getenv("SBX_CHILD_LIBRARY"), name);
     snprintf(name, sizeof(name), "exec %d: the program's own environment kept", left);
     EXPECT(getenv("SBX_EXEC_TEST") && strcmp(getenv("SBX_EXEC_TEST"), "kept") == 0, name);
+    int adjacent = 1;
+    for (int i = 0; i + 1 < argc; i++) adjacent &= argv[i + 1] == argv[i] + strlen(argv[i]) + 1;
+    snprintf(name, sizeof(name), "exec %d: the arguments lie end to end, as the kernel lays them out", left);
+    EXPECT(adjacent, name);
     char path[600];
     snprintf(path, sizeof(path), "%s/key", secret_folder);
     errno = 0;

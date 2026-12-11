@@ -1037,6 +1037,25 @@ __attribute__((noreturn, used)) void sbxe_main(long *initial) {
     new_envp[envc++] = put_two(&b, "SBX_FLAGS=", flags);
     new_envp[envc++] = put(&b, "SBX_ADOPT=1");
 
+    /*
+     * The strings again, as the kernel lays them out: argv then the
+     * environment, ascending and end to end. libuv (a program setting its
+     * process title) takes that whole span to be its own to write over.
+     */
+    size_t span = 0;
+    for (long i = 0; i < program_argc; i++) span += length_of(new_argv[i]) + 1;
+    for (long i = 0; i < envc; i++) span += length_of(new_envp[i]) + 1;
+    if (b.strings - span < b.floor) die("arguments and environment too large");
+    b.strings -= span;
+    char *next = b.strings;
+    for (long i = 0; i < program_argc + envc; i++) {
+        char **slot = i < program_argc ? &new_argv[i] : &new_envp[i - program_argc];
+        size_t n = length_of(*slot) + 1;
+        memcpy(next, *slot, n);
+        *slot = next;
+        next += n;
+    }
+
     /* Vectors, 16-byte aligned: argc, argv, NULL, envp, NULL, auxv. */
     uint64_t aux[2 * 32];
     int k = 0;
