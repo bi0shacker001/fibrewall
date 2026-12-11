@@ -22,7 +22,7 @@ jobs:
         run: |
           nproc
           cmake -S . -B build-default && cmake --build build-default -j
-          cmake -S . -B build-opt -DCMAKE_BUILD_TYPE=RelWithDebInfo && cmake --build build-opt -j
+          cmake -S . -B build-opt -DCMAKE_BUILD_TYPE=RelWithDebInfo && cmake --build build-opt -j --target sbx_bench sbx_child sbx-exec
       - name: Benchmark, default build
         run: TMPDIR="$RUNNER_TEMP" ./build-default/sbx_bench 100000
       - name: Benchmark, optimized build
