@@ -32,10 +32,10 @@
 #define SBX_H
 
 /* The release this header belongs to (git tag v<SBX_VERSION>). */
-#define SBX_VERSION "0.6.5"
+#define SBX_VERSION "0.7.0"
 #define SBX_VERSION_MAJOR 0
-#define SBX_VERSION_MINOR 6
-#define SBX_VERSION_PATCH 1
+#define SBX_VERSION_MINOR 7
+#define SBX_VERSION_PATCH 0
 
 #include <stdint.h>
 #include <sys/types.h>

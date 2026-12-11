@@ -74,6 +74,12 @@ Not built yet:
 
 ### Releases
 
+- **v0.7.0** (2026-12-12): restrictions that go on and off while the program
+  runs (`include/sbx_switch.h`). A program starts confined with only chosen
+  paths protected and hidden, and the host turns further restrictions on and off.
+  On Linux with unprivileged user namespaces the kernel enforces them at nearly
+  full speed; elsewhere, Android included, the broker does. New calls only:
+  nothing existing changes.
 - **v0.6.5** (2026-12-12): the sandbox protects itself. A confined process can
   never write, replace or move the host program, `sbx-exec` or
   `libsbx_child.so`, whatever the policy grants or the decider answers.
