@@ -92,6 +92,19 @@ if(SBX_TESTS)
   target_include_directories(sbx_test PRIVATE src)
   # Frame records in the test's own functions: the fault test walks them (fault_check).
   target_compile_options(sbx_test PRIVATE -Wall -Wextra -Werror -fno-omit-frame-pointer)
+  # A statically linked program for the test to run confined, where a static libc is installed.
+  if(NOT ANDROID AND NOT SBX_SANITIZE)
+    include(CheckCSourceCompiles)
+    set(CMAKE_REQUIRED_LINK_OPTIONS -static)
+    check_c_source_compiles("int main(void) { return 0; }" SBX_HAVE_STATIC_LIBC)
+    unset(CMAKE_REQUIRED_LINK_OPTIONS)
+    if(SBX_HAVE_STATIC_LIBC)
+      add_executable(sbx_static_child tests/static_child.c)
+      target_compile_options(sbx_static_child PRIVATE -Wall -Wextra -Werror)
+      target_link_options(sbx_static_child PRIVATE -static)
+      add_dependencies(sbx_test sbx_static_child)
+    endif()
+  endif()
 endif()
 
 # The broker fuzz target (tests/fuzz_broker.c): clang's libFuzzer + ASan/UBSan on the request path.

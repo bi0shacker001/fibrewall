@@ -214,6 +214,7 @@ __asm__(".text\n"
 
 static int broker = -1;
 static unsigned lock_flags;  /* the lockdown's flags; exchange() reads SBX_LOCK_FAIL_CLOSED, the filter build the rest */
+_Static_assert(SBXE_LOCK_NET_FILTER == SBX_LOCK_NET_FILTER, "sbx-exec's copy of the flag");
 static int locked;
 /* The confined process's current directory: it cannot chdir for real, since it may not open what it enters. */
 static int cwd = -1;

@@ -67,6 +67,30 @@
 #define NR_lstat 6
 #define NR_access 21
 #define NR_readlink 89
+#define NR_fstat 5
+#define NR_execve 59
+#define NR_fcntl 72
+#define NR_truncate 76
+#define NR_fchdir 81
+#define NR_rename 82
+#define NR_mkdir 83
+#define NR_rmdir 84
+#define NR_creat 85
+#define NR_link 86
+#define NR_unlink 87
+#define NR_symlink 88
+#define NR_chmod 90
+#define NR_mkdirat 258
+#define NR_unlinkat 263
+#define NR_renameat 264
+#define NR_linkat 265
+#define NR_symlinkat 266
+#define NR_fchmodat 268
+#define NR_utimensat 280
+#define NR_dup3 292
+#define NR_renameat2 316
+#define NR_execveat 322
+#define STAT_MODE_AT 24
 static inline long sys6(long n, long a, long b, long c, long d, long e, long f) {
     register long r10 __asm__("r10") = d;
     register long r8 __asm__("r8") = e;
@@ -99,6 +123,22 @@ static inline long sys6(long n, long a, long b, long c, long d, long e, long f) 
 #define NR_statfs 43
 #define NR_getcwd 17
 #define NR_chdir 49
+#define NR_dup3 24
+#define NR_fcntl 25
+#define NR_mkdirat 34
+#define NR_unlinkat 35
+#define NR_symlinkat 36
+#define NR_linkat 37
+#define NR_renameat 38
+#define NR_truncate 45
+#define NR_fchdir 50
+#define NR_fchmodat 53
+#define NR_fstat 80
+#define NR_utimensat 88
+#define NR_execve 221
+#define NR_renameat2 276
+#define NR_execveat 281
+#define STAT_MODE_AT 16
 static inline long sys6(long n, long a, long b, long c, long d, long e, long f) {
     register long x8 __asm__("x8") = n;
     register long x0 __asm__("x0") = a;
@@ -160,9 +200,19 @@ static long parse_number(const char *s) {
     return n;
 }
 
-/* ---- The minimal handler: the loader's path calls, through the broker ---- */
+/*
+ * ---- The handler: path calls and exec, through the broker ----
+ *
+ * The loader needs it until libsbx_child.so installs the full one; a
+ * statically linked program keeps it. cwd_fd stays one number for the whole
+ * image, replaced with dup3, so a vfork child that changes folder changes
+ * its own descriptor table and nothing in the memory it shares.
+ */
 
-static int broker_fd = -1, cwd_fd = -1;
+static int broker_fd = -1, cwd_fd = -1, helper_fd = -1;
+static unsigned lock_flags;
+static char flags_text[16];
+static char child_library_path[SBX_PATH_MAX];
 
 struct iov { void *base; size_t length; };
 struct message {
@@ -185,20 +235,27 @@ struct control_header { size_t length; int level; int type; };
 #define AT_FDCWD_ (-100)
 #define AT_SYMLINK_NOFOLLOW_ 0x100
 #define AT_EMPTY_PATH_ 0x1000
+#define AT_REMOVEDIR_ 0x200
+#define AT_SYMLINK_FOLLOW_ 0x400
+#define F_DUPFD_ 0
+#define F_SETFD_ 2
+#define FD_CLOEXEC_ 1
 #define O_CLOEXEC_ 02000000
 
 /* One request and its reply, as lockdown.c's exchange makes them. */
-static long exchange(struct sbx_request *request, int dirfd, const char *path, size_t path_length,
-                     void *out, size_t out_length, int *passed) {
+static long exchange(struct sbx_request *request, const int *directories, int directory_count, const char *path,
+                     size_t path_length, const char *path2, size_t path2_length, void *out, size_t out_length,
+                     int keep_open, int *passed) {
     *passed = -1;
     int answer[2];
     long made = sys4(NR_socketpair, AF_UNIX_, SOCK_SEQPACKET_ | SOCK_CLOEXEC_, 0, answer);
     if (made < 0) return made;
-    int fds[2] = {answer[1], dirfd};
-    int count = dirfd >= 0 ? 2 : 1;
-    struct iov parts[2] = {{request, sizeof(*request)}, {(void *) path, path_length}};
+    int fds[3] = {answer[1], -1, -1};
+    int count = 1;
+    for (int i = 0; i < directory_count; i++) fds[count++] = directories[i];
+    struct iov parts[3] = {{request, sizeof(*request)}, {(void *) path, path_length}, {(void *) path2, path2_length}};
     union {
-        char buffer[sizeof(struct control_header) + 2 * sizeof(int) + 8];
+        char buffer[sizeof(struct control_header) + 3 * sizeof(int) + 8];
         struct control_header align;
     } control;
     memset(&control, 0, sizeof(control));
@@ -206,7 +263,8 @@ static long exchange(struct sbx_request *request, int dirfd, const char *path, s
     control.align.level = SOL_SOCKET_;
     control.align.type = SCM_RIGHTS_;
     memcpy(control.buffer + sizeof(struct control_header), fds, (size_t) count * sizeof(int));
-    struct message message = {0, 0, parts, 2, control.buffer, (sizeof(struct control_header) + (size_t) count * sizeof(int) + 7) & ~(size_t) 7, 0};
+    struct message message = {0, 0, parts, path2_length ? 3 : 2, control.buffer,
+                              (sizeof(struct control_header) + (size_t) count * sizeof(int) + 7) & ~(size_t) 7, 0};
     long sent = sys3(NR_sendmsg, broker_fd, &message, MSG_NOSIGNAL_);
     sys3(NR_close, answer[1], 0, 0);
     if (sent < 0) {
@@ -222,7 +280,7 @@ static long exchange(struct sbx_request *request, int dirfd, const char *path, s
     } back_control;
     memset(&back_control, 0, sizeof(back_control));
     struct message answer_message = {0, 0, back, out_length ? 2 : 1, back_control.buffer, sizeof(back_control.buffer), 0};
-    long received = sys3(NR_recvmsg, answer[0], &answer_message, MSG_CMSG_CLOEXEC_);
+    long received = sys3(NR_recvmsg, answer[0], &answer_message, keep_open ? 0 : MSG_CMSG_CLOEXEC_);
     sys3(NR_close, answer[0], 0, 0);
     if (answer_message.control_length >= sizeof(struct control_header) + sizeof(int) &&
         back_control.align.level == SOL_SOCKET_ && back_control.align.type == SCM_RIGHTS_) {
@@ -236,12 +294,22 @@ static long exchange(struct sbx_request *request, int dirfd, const char *path, s
     return (long) reply.result;
 }
 
-static long forward(unsigned op, int dirfd, const char *path, int flags, unsigned mode, void *out, size_t out_length) {
-    if (!path) return -14; /* EFAULT */
+static size_t bounded_length(const char *s) {
     size_t n = 0;
-    while (n < SBX_PATH_MAX && path[n]) n++;
-    if (n == SBX_PATH_MAX) return -36; /* ENAMETOOLONG */
-    if (n == 0) return -2;              /* ENOENT */
+    while (n < SBX_PATH_MAX && s[n]) n++;
+    return n;
+}
+
+/* lockdown.c's forward, without folders held by path. */
+static long forward2(unsigned op, int dirfd, const char *path, int dirfd2, const char *path2, int flags, unsigned mode,
+                     void *out, size_t out_length) {
+    int named2 = op == SBX_RENAME || op == SBX_LINK || op == SBX_SYMLINK;
+    if (!path || (named2 && !path2)) return -14; /* EFAULT */
+    size_t n = bounded_length(path);
+    /* A utimensat's two times, or a truncate's length, travel as bytes. */
+    size_t n2 = named2 ? bounded_length(path2) : (op == SBX_UTIMENS && path2) ? 32 : op == SBX_TRUNCATE ? 8 : 0;
+    if (n == SBX_PATH_MAX || n2 == SBX_PATH_MAX) return -36; /* ENAMETOOLONG */
+    if (n == 0 || (named2 && n2 == 0)) return -2;             /* ENOENT */
     struct sbx_request request;
     memset(&request, 0, sizeof(request));
     request.version = SBX_PROTOCOL_VERSION;
@@ -249,18 +317,56 @@ static long forward(unsigned op, int dirfd, const char *path, int flags, unsigne
     request.flags = flags;
     request.mode = mode;
     request.path_len = (uint32_t) n;
+    request.path2_len = (uint32_t) n2;
     request.tid = (int32_t) sys3(NR_gettid, 0, 0, 0);
-    int directory = -1;
+    int directories[2];
+    int count = 0;
     if (path[0] != '/') {
-        directory = dirfd == AT_FDCWD_ ? cwd_fd : dirfd;
+        directories[count++] = dirfd == AT_FDCWD_ ? cwd_fd : dirfd;
         request.dirfd_sent = 1;
     }
+    if ((op == SBX_RENAME || op == SBX_LINK) && path2[0] != '/') {
+        directories[count++] = dirfd2 == AT_FDCWD_ ? cwd_fd : dirfd2;
+        request.dirfd2_sent = 1;
+    }
     int passed;
-    long result = exchange(&request, directory, path, n, out, out_length, &passed);
-    if (op == SBX_OPEN && result >= 0) return passed >= 0 ? passed : -5;
+    long result = exchange(&request, directories, count, path, n, path2, n2, out, out_length,
+                           op == SBX_OPEN && !(flags & O_CLOEXEC_), &passed);
+    if ((op == SBX_OPEN || op == SBX_CHDIR || op == SBX_EXEC) && result >= 0) return passed >= 0 ? passed : -5;
     if (passed >= 0) sys3(NR_close, passed, 0, 0);
     return result;
 }
+
+static long forward(unsigned op, int dirfd, const char *path, int flags, unsigned mode, void *out, size_t out_length) {
+    return forward2(op, dirfd, path, 0, 0, flags, mode, out, out_length);
+}
+
+/* fd, a folder, becomes the current directory. */
+static long set_directory(int fd) {
+    if (fd == cwd_fd) return 0;
+    long made = sys3(NR_dup3, fd, cwd_fd, O_CLOEXEC_);
+    return made < 0 ? made : 0;
+}
+
+static long change_directory(const char *path) {
+    long fd = forward(SBX_CHDIR, AT_FDCWD_, path, 0, 0, 0, 0);
+    if (fd < 0) return fd;
+    long result = set_directory((int) fd);
+    if (fd != cwd_fd) sys3(NR_close, fd, 0, 0);
+    return result;
+}
+
+static long change_directory_fd(int fd) {
+    uint64_t status[32];
+    long made = sys3(NR_fstat, fd, status, 0);
+    if (made < 0) return made;
+    uint32_t mode;
+    memcpy(&mode, (const char *) status + STAT_MODE_AT, sizeof(mode));
+    if ((mode & 0170000) != 0040000) return -20; /* ENOTDIR */
+    return set_directory(fd);
+}
+
+static long exec_call(int dirfd, const char *path, char *const *argv, char *const *envp, int flags, int depth);
 
 /* The kernel's sigaction: the same layout on x86_64 and arm64. */
 struct kernel_sigaction {
@@ -338,12 +444,43 @@ struct siginfo_ { int signo, errno_, code; int pad; void *call_addr; int syscall
  * library's filter brokers, so this handler never routes one it would not.
  */
 static long dispatch(long nr, struct ucontext_ *uc) {
-    long a0 = ARG(uc, 0), a1 = ARG(uc, 1), a2 = ARG(uc, 2), a3 = ARG(uc, 3);
+    long a0 = ARG(uc, 0), a1 = ARG(uc, 1), a2 = ARG(uc, 2), a3 = ARG(uc, 3), a4 = ARG(uc, 4);
     switch (nr) {
+    case NR_execve:
+        return exec_call(AT_FDCWD_, (const char *) a0, (char *const *) a1, (char *const *) a2, 0, 0);
+    case NR_execveat:
+        return exec_call((int) a0, (const char *) a1, (char *const *) a2, (char *const *) a3, (int) a4, 0);
+    case NR_mkdirat:
+        return forward(SBX_MKDIR, (int) a0, (const char *) a1, 0, (unsigned) a2, 0, 0);
+    case NR_unlinkat:
+        return forward(SBX_UNLINK, (int) a0, (const char *) a1, (int) (a2 & AT_REMOVEDIR_), 0, 0, 0);
+    case NR_renameat:
+        return forward2(SBX_RENAME, (int) a0, (const char *) a1, (int) a2, (const char *) a3, 0, 0, 0, 0);
+    case NR_renameat2:
+        return forward2(SBX_RENAME, (int) a0, (const char *) a1, (int) a2, (const char *) a3, (int) a4, 0, 0, 0);
+    case NR_linkat:
+        if (a4 & ~AT_SYMLINK_FOLLOW_) return -22;
+        return forward2(SBX_LINK, (int) a0, (const char *) a1, (int) a2, (const char *) a3, (int) a4, 0, 0, 0);
+    case NR_symlinkat:
+        return forward2(SBX_SYMLINK, (int) a1, (const char *) a2, AT_FDCWD_, (const char *) a0, 0, 0, 0, 0);
+    case NR_truncate: {
+        if (a1 < 0) return -22;
+        int64_t wanted = a1;
+        return forward2(SBX_TRUNCATE, AT_FDCWD_, (const char *) a0, 0, (const char *) &wanted, 0, 0, 0, 0);
+    }
+    case NR_fchmodat:
+        return forward(SBX_CHMOD, (int) a0, (const char *) a1, 0, (unsigned) a2, 0, 0);
+    case NR_utimensat:
+        return forward2(SBX_UTIMENS, (int) a0, (const char *) a1, 0, (const char *) a2,
+                        (int) (a3 & AT_SYMLINK_NOFOLLOW_), 0, 0, 0);
+    case NR_chdir:
+        return change_directory((const char *) a0);
+    case NR_fchdir:
+        return change_directory_fd((int) a0);
     case NR_openat:
         return forward(SBX_OPEN, (int) a0, (const char *) a1, (int) a2, (unsigned) a3, 0, 0);
     case NR_newfstatat:
-        if ((a3 & AT_EMPTY_PATH_) && a1 && ((const char *) a1)[0] == 0) return -38; /* fstat: never trapped */
+        if ((a3 & AT_EMPTY_PATH_) && a1 && ((const char *) a1)[0] == 0) return sys3(NR_fstat, a0, a2, 0);
         return forward(SBX_STAT, (int) a0, (const char *) a1, (int) (a3 & AT_SYMLINK_NOFOLLOW_), 0, (void *) a2, SBXE_STAT_SIZE);
     case NR_faccessat:
     case NR_faccessat2:
@@ -367,6 +504,22 @@ static long dispatch(long nr, struct ucontext_ *uc) {
     case NR_readlink:
         if (a2 <= 0) return -22;
         return forward(SBX_READLINK, AT_FDCWD_, (const char *) a0, 0, (unsigned) a2, (void *) a1, (size_t) a2);
+    case NR_creat:
+        return forward(SBX_OPEN, AT_FDCWD_, (const char *) a0, 01101 /* O_CREAT|O_WRONLY|O_TRUNC */, (unsigned) a1, 0, 0);
+    case NR_mkdir:
+        return forward(SBX_MKDIR, AT_FDCWD_, (const char *) a0, 0, (unsigned) a1, 0, 0);
+    case NR_unlink:
+        return forward(SBX_UNLINK, AT_FDCWD_, (const char *) a0, 0, 0, 0, 0);
+    case NR_rmdir:
+        return forward(SBX_UNLINK, AT_FDCWD_, (const char *) a0, AT_REMOVEDIR_, 0, 0, 0);
+    case NR_rename:
+        return forward2(SBX_RENAME, AT_FDCWD_, (const char *) a0, AT_FDCWD_, (const char *) a1, 0, 0, 0, 0);
+    case NR_chmod:
+        return forward(SBX_CHMOD, AT_FDCWD_, (const char *) a0, 0, (unsigned) a1, 0, 0);
+    case NR_link:
+        return forward2(SBX_LINK, AT_FDCWD_, (const char *) a0, AT_FDCWD_, (const char *) a1, 0, 0, 0, 0);
+    case NR_symlink:
+        return forward2(SBX_SYMLINK, AT_FDCWD_, (const char *) a1, AT_FDCWD_, (const char *) a0, 0, 0, 0, 0);
 #endif
     case NR_rt_sigaction:
         return sigaction_call(a0, (const struct kernel_sigaction *) a1, (void *) a2, (unsigned long) a3);
@@ -596,6 +749,137 @@ static void number_text(char *out, long n) {
     *out = 0;
 }
 
+/*
+ * A "#!" script from a statically linked program, as lockdown.c's
+ * script_call runs one. Returns only on failure.
+ */
+static long script_call(int target, const char *path, char *const *argv, char *const *envp, int depth) {
+    char line[256];
+    long n = sys4(NR_pread64, target, line, sizeof(line) - 1, 0);
+    if (n < 2) return -8; /* ENOEXEC */
+    line[n] = 0;
+    long end = 0;
+    while (end < n && line[end] != '\n') end++;
+    if (end == n) return -8;
+    line[end] = 0;
+    char *interpreter = line + 2;
+    while (*interpreter == ' ' || *interpreter == '\t') interpreter++;
+    char *argument = interpreter;
+    while (*argument && *argument != ' ' && *argument != '\t') argument++;
+    if (*argument) *argument++ = 0;
+    while (*argument == ' ' || *argument == '\t') argument++;
+    char *trail = argument + length_of(argument);
+    while (trail > argument && (trail[-1] == ' ' || trail[-1] == '\t' || trail[-1] == '\r')) *--trail = 0;
+    if (!*interpreter) return -8;
+    size_t argc = 0;
+    while (argv && argv[argc]) argc++;
+    size_t size = ((argc + 4) * sizeof(char *) + 4095) & ~(size_t) 4095;
+    long made = sys6(NR_mmap, 0, (long) size, 3, 0x22, -1, 0);
+    if (made < 0) return made;
+    char **args = (char **) made;
+    size_t k = 0;
+    args[k++] = interpreter;
+    if (*argument) args[k++] = argument;
+    args[k++] = (char *) path;
+    for (size_t i = 1; i < argc; i++) args[k++] = argv[i];
+    args[k] = 0;
+    long result = exec_call(AT_FDCWD_, interpreter, args, envp, 0, depth + 1);
+    sys3(NR_munmap, args, size, 0);
+    return result;
+}
+
+/*
+ * execve from a statically linked program: what lockdown.c's exec_call does,
+ * so the next image comes up confined like this one. Returns only on failure.
+ */
+static long exec_call(int dirfd, const char *path, char *const *argv, char *const *envp, int flags, int depth) {
+    if (helper_fd < 0) return -13; /* EACCES */
+    if (depth > 4) return -40;     /* ELOOP */
+    if (!path) return -14;
+    char link[48];
+    if (!path[0]) {
+        if (!(flags & AT_EMPTY_PATH_)) return -2;
+        memcpy(link, "/proc/self/fd/", 14);
+        number_text(link + 14, dirfd == AT_FDCWD_ ? cwd_fd : dirfd);
+        path = link;
+        dirfd = AT_FDCWD_;
+    }
+    size_t argc = 0, envc = 0;
+    while (argv && argv[argc]) {
+        if (++argc > (1u << 20)) return -7; /* E2BIG */
+    }
+    while (envp && envp[envc]) {
+        if (++envc > (1u << 20)) return -7;
+    }
+    long target = forward(SBX_EXEC, dirfd, path, 0, 0, 0, 0);
+    if (target < 0) return target;
+    char magic[2];
+    if (sys4(NR_pread64, target, magic, 2, 0) == 2 && magic[0] == '#' && magic[1] == '!') {
+        long result = script_call((int) target, path, argv, envp, depth);
+        sys3(NR_close, target, 0, 0);
+        return result;
+    }
+
+    static const char helper_name[] = "SBX_EXEC_HELPER_FD=", library_name[] = "SBX_CHILD_LIBRARY=";
+    size_t library_length = length_of(child_library_path);
+    size_t pointers = (8 + argc + 1) + (envc + 3);
+    size_t size = pointers * sizeof(char *) + 5 * 24 + sizeof(helper_name) + 24 + sizeof(library_name) + library_length + 1;
+    size = (size + 4095) & ~(size_t) 4095;
+    long made = sys6(NR_mmap, 0, (long) size, 3, 0x22, -1, 0);
+    if (made < 0) {
+        sys3(NR_close, target, 0, 0);
+        return -12; /* ENOMEM */
+    }
+    char **space = (char **) made;
+    /* With SBX_LOCK_NET_FILTER the filter passes sendmsg on the broker's one number, so it is handed on in place. */
+    int net_filter = (lock_flags & SBXE_LOCK_NET_FILTER) != 0;
+    long kept[4] = {
+        net_filter ? (sys3(NR_fcntl, broker_fd, F_SETFD_, 0) == 0 ? broker_fd : -1)
+                   : sys3(NR_fcntl, broker_fd, F_DUPFD_, 3),
+        sys3(NR_fcntl, cwd_fd, F_DUPFD_, 3),
+        sys3(NR_fcntl, target, F_DUPFD_, 3),
+        sys3(NR_fcntl, helper_fd, F_DUPFD_, 3),
+    };
+    sys3(NR_close, target, 0, 0);
+    long result = -24; /* EMFILE */
+    if (kept[0] >= 0 && kept[1] >= 0 && kept[2] >= 0 && kept[3] >= 0) {
+        char **args = space, **env = space + 8 + argc + 1;
+        char *text = (char *) (space + pointers);
+        args[0] = (char *) "sbx-exec";
+        for (int i = 0; i < 3; i++) {
+            number_text(text, kept[i]);
+            args[1 + i] = text;
+            text += 24;
+        }
+        args[4] = flags_text;
+        args[5] = child_library_path;
+        args[6] = (char *) path;
+        args[7] = (char *) "--";
+        for (size_t i = 0; i < argc; i++) args[8 + i] = argv[i];
+        args[8 + argc] = 0;
+        size_t e = 0;
+        for (size_t i = 0; i < envc; i++) {
+            if (same_prefix(envp[i], helper_name) || same_prefix(envp[i], library_name)) continue;
+            env[e++] = envp[i];
+        }
+        env[e++] = text;
+        memcpy(text, helper_name, sizeof(helper_name) - 1);
+        number_text(text + sizeof(helper_name) - 1, kept[3]);
+        text += length_of(text) + 1;
+        env[e++] = text;
+        memcpy(text, library_name, sizeof(library_name) - 1);
+        memcpy(text + sizeof(library_name) - 1, child_library_path, library_length + 1);
+        env[e] = 0;
+        result = trampoline(NR_execveat, kept[3], (long) "", (long) args, (long) env, AT_EMPTY_PATH_, 0);
+    }
+    if (net_filter) sys3(NR_fcntl, broker_fd, F_SETFD_, FD_CLOEXEC_);
+    for (int i = 0; i < 4; i++) {
+        if (kept[i] >= 0 && kept[i] != broker_fd) sys3(NR_close, kept[i], 0, 0);
+    }
+    sys3(NR_munmap, space, size, 0);
+    return result;
+}
+
 __attribute__((noreturn)) static void jump(uint64_t entry, uint64_t *sp) {
 #if defined(__x86_64__)
     /* rdx (the atexit function, none) is cleared last, so neither input may live in it. */
@@ -624,6 +908,17 @@ __attribute__((noreturn, used)) void sbxe_main(long *initial) {
     const char *target_path = argv[6];
     long program_argc = argc - 8;
     char **program_argv = argv + 8;
+
+    /* What a statically linked program's own exec needs, kept where the program cannot write over it. */
+    lock_flags = (unsigned) parse_number(flags);
+    if (length_of(flags) >= sizeof(flags_text) || length_of(child_library) >= sizeof(child_library_path)) {
+        die("arguments too long");
+    }
+    memcpy(flags_text, flags, length_of(flags) + 1);
+    memcpy(child_library_path, child_library, length_of(child_library) + 1);
+    for (char **e = envp; *e; e++) {
+        if (same_prefix(*e, "SBX_EXEC_HELPER_FD=")) helper_fd = (int) parse_number(*e + 19);
+    }
 
     map_trampoline();
     struct kernel_sigaction action;
@@ -661,6 +956,11 @@ __attribute__((noreturn, used)) void sbxe_main(long *initial) {
         sys3(NR_close, interp_fd, 0, 0);
         start = interp.entry;
         base = interp.base;
+    } else {
+        /* No child library will adopt these: they are the handler's, and no program it runs inherits them. */
+        sys3(NR_fcntl, broker_fd, F_SETFD_, FD_CLOEXEC_);
+        sys3(NR_fcntl, cwd_fd, F_SETFD_, FD_CLOEXEC_);
+        if (helper_fd >= 0) sys3(NR_fcntl, helper_fd, F_SETFD_, FD_CLOEXEC_);
     }
 
     /* The new stack: strings at the top, then the vectors below them. */

@@ -614,6 +614,55 @@ static int run_tree(const char *shell, const char *helper, const char *library, 
     return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
 }
 
+/* A statically linked program does its file work and starts others, with only sbx-exec's handler. */
+static int static_program_check(const char *self, const char *helper, const char *library) {
+    char program[600];
+    snprintf(program, sizeof(program), "%s", self);
+    char *slash = strrchr(program, '/');
+    if (!slash) return 1;
+    snprintf(slash + 1, sizeof(program) - (size_t) (slash + 1 - program), "sbx_static_child");
+    if (access(program, X_OK) != 0) {
+        printf("skip static: no statically linked test program was built\n");
+        return 0;
+    }
+    char key[600];
+    snprintf(key, sizeof(key), "%s/key", secret);
+    int failed = 0;
+    /* Once plain, once with the network filtered, which pins the broker's descriptor across each exec. */
+    for (int filtered = 0; filtered <= 1; filtered++) {
+        int pair[2];
+        if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair) != 0) return 1;
+        struct sbx_policy *policy = sbx_policy_new();
+        sbx_policy_add(policy, "/", SBX_READ);
+        sbx_policy_add(policy, "/dev/null", SBX_READ | SBX_WRITE);
+        sbx_policy_add(policy, save, SBX_READ | SBX_WRITE);
+        sbx_policy_add(policy, secret, SBX_DENY);
+        if (sbx_broker_start(policy, pair[0]) != 0) return 1;
+        unsigned flags = SBX_LOCK_CONTAIN;
+        if (filtered) flags = (flags & ~SBX_LOCK_SOCKETS) | SBX_LOCK_NET_BROKERED | SBX_LOCK_NET_FILTER;
+        fflush(stdout);
+        pid_t child = fork();
+        if (child == 0) {
+            struct sbx_lockdown_options options = {.flags = flags, .exec_helper = helper, .child_library = library};
+            if (sbx_lockdown(pair[1], &options) != 0) _exit(120);
+            char *argv[] = {program, save, key, NULL};
+            char *envp[] = {"PATH=/usr/bin:/bin", NULL};
+            execve(program, argv, envp);
+            _exit(121);
+        }
+        int status = 0;
+        waitpid(child, &status, 0);
+        close(pair[1]);
+        int code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+        char name[200];
+        snprintf(name, sizeof(name), "static: files, folders and exec from a statically linked program%s (exit %d)",
+                 filtered ? ", network filtered" : "", code);
+        EXPECT(code == 0, name);
+        failed |= code != 0;
+    }
+    return failed;
+}
+
 static int program_tree_check(const char *self) {
 #if !defined(__x86_64__) && !defined(__aarch64__)
     (void) self;
@@ -638,7 +687,7 @@ static int program_tree_check(const char *self) {
              shell, game, secret);
     write_file(script_path, body);
     chmod(script_path, 0755);
-    int failed = 0;
+    int failed = static_program_check(self, helper, library);
     static const char *const meanings[] = {
         [11] = "an allowed file", [12] = "the secret refused", [13] = "ls", [14] = "a nested shell",
         [15] = "a pipe", [16] = "a #! script", [17] = "the secret read while learning", [120] = "lockdown",
