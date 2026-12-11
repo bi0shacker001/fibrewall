@@ -640,6 +640,11 @@ static int static_program_check(const char *self, const char *helper, const char
         if (sbx_broker_start(policy, pair[0]) != 0) return 1;
         unsigned flags = SBX_LOCK_CONTAIN;
         if (filtered) flags = (flags & ~SBX_LOCK_SOCKETS) | SBX_LOCK_NET_BROKERED | SBX_LOCK_NET_FILTER;
+        /* A filtered program cannot replace the broker's descriptor, so it goes where programs do not look. */
+        int connection = fcntl(pair[1], F_DUPFD, 500);
+        if (connection < 0) return 1;
+        close(pair[1]);
+        pair[1] = connection;
         fflush(stdout);
         pid_t child = fork();
         if (child == 0) {

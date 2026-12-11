@@ -144,6 +144,9 @@ int sbx_open(const char *path, unsigned flags, sbx_handle *out);
  * closed or replaced (close, dup2 and dup3 onto it answer EPERM;
  * close_range answers ENOSYS). The destinations are the policy's
  * (sbx_policy_net_rule). -EINVAL without SBX_LOCK_NET_BROKERED.
+ *
+ * The program cannot close or replace the broker's descriptor (EPERM), so
+ * give it a high number: shells and libraries choose low ones for themselves.
  */
 #define SBX_LOCK_NET_FILTER 0x10000u
 
