@@ -1315,8 +1315,8 @@ arm64 and the emulators.
 
 Limits a host should know:
 - a static program runs with sbx-exec's handler only: files and folders,
-  exec, and connect and bind with `SBX_LOCK_UNIX` or
-  `SBX_LOCK_NET_FILTER`. The rest of the brokered network (listen, accept,
+  exec, connect and bind with `SBX_LOCK_UNIX`, and socket, connect and bind
+  with `SBX_LOCK_NET_FILTER`. The rest of the brokered network (listen, accept,
   datagrams that name an address, `sendmsg`), listing a folder held by path
   and signals through the broker are not available to it;
 - the receiver of a brokered signal sees the broker as its sender;

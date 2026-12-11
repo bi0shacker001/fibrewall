@@ -75,7 +75,7 @@ Not built yet:
 ### Releases
 
 - **v0.6.4** (2026-12-12):
-  - Statically linked programs can `connect` when the network is filtered by rules; they got `ENOSYS`. Names still need a proxy: their UDP lookups are not answered.
+  - Statically linked programs can open and connect sockets when the network is filtered by rules; they got `ENOSYS`. Names still need a proxy: their UDP lookups are not answered.
 
 - **v0.6.3** (2026-12-11):
   - Security: a read-only or denied rule inside a writable one could be got around by renaming a folder above it, or by renaming or linking another folder into that name. Both are now refused. Hosts that nest such rules should update.

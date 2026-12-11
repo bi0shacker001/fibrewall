@@ -68,6 +68,7 @@
 #define NR_access 21
 #define NR_readlink 89
 #define NR_fstat 5
+#define NR_socket 41
 #define NR_connect 42
 #define NR_bind 49
 #define NR_getsockopt 55
@@ -139,6 +140,7 @@ static inline long sys6(long n, long a, long b, long c, long d, long e, long f) 
 #define NR_fstat 80
 #define NR_utimensat 88
 #define NR_bind 200
+#define NR_socket 198
 #define NR_connect 203
 #define NR_getsockopt 209
 #define NR_execve 221
@@ -414,6 +416,30 @@ static long socket_call(unsigned unix_op, unsigned inet_op, int fd, const char *
     return result;
 }
 
+/*
+ * socket under SBX_LOCK_NET_FILTER, as lockdown.c's net_socket: the filter
+ * traps the inet families, and the broker makes the socket and hands it over.
+ */
+static long inet_socket(int domain, int type, int protocol) {
+    if (!(lock_flags & SBXE_LOCK_NET_FILTER)) return -38;
+    struct sbx_request request;
+    memset(&request, 0, sizeof(request));
+    request.version = SBX_PROTOCOL_VERSION;
+    request.op = SBX_SOCKET;
+    request.flags = domain;
+    request.mode = (uint32_t) type;
+    request.path_len = sizeof(protocol);
+    request.tid = (int32_t) sys3(NR_gettid, 0, 0, 0);
+    int passed;
+    long result = exchange(&request, 0, 0, (const char *) &protocol, sizeof(protocol), 0, 0, 0, 0,
+                           !(type & O_CLOEXEC_), &passed);
+    if (result < 0) {
+        if (passed >= 0) sys3(NR_close, passed, 0, 0);
+        return result;
+    }
+    return passed >= 0 ? passed : -5; /* EIO */
+}
+
 static long exec_call(int dirfd, const char *path, char *const *argv, char *const *envp, int flags, int depth);
 
 /* The kernel's sigaction: the same layout on x86_64 and arm64. */
@@ -494,6 +520,8 @@ struct siginfo_ { int signo, errno_, code; int pad; void *call_addr; int syscall
 static long dispatch(long nr, struct ucontext_ *uc) {
     long a0 = ARG(uc, 0), a1 = ARG(uc, 1), a2 = ARG(uc, 2), a3 = ARG(uc, 3), a4 = ARG(uc, 4);
     switch (nr) {
+    case NR_socket:
+        return inet_socket((int) a0, (int) a1, (int) a2);
     case NR_connect:
         return socket_call(SBX_UNIX_CONNECT, SBX_CONNECT, (int) a0, (const char *) a1, (unsigned) a2);
     case NR_bind:
