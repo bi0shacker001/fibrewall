@@ -1,0 +1,44 @@
+name: Forgejo - Enginehost Fibrewall qualification
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    if: github.server_url != 'https://github.com'
+    runs-on: omw-android-native
+    timeout-minutes: 20
+    steps:
+      - name: Fetch candidate and Enginehost's previous pin
+        shell: bash
+        env:
+          FORGEJO_JOB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test -n "$FORGEJO_JOB_TOKEN"
+          git init --quiet .
+          git remote add origin "${GITHUB_SERVER_URL%/}/$GITHUB_REPOSITORY.git"
+          header="$(printf 'x-access-token:%s' "$FORGEJO_JOB_TOKEN" | base64 -w0)"
+          git -c credential.helper= -c "http.extraHeader=Authorization: Basic $header" fetch --no-tags origin "$GITHUB_SHA"
+          git checkout --quiet --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          candidate=726d2bc80ec92c033137051edaffe25b21152085
+          baseline=fd93ad4051971ba209a9b0c506c50bbdf5b427f4
+          git merge-base --is-ancestor "$candidate" HEAD
+          git diff --exit-code "$candidate" HEAD -- CMakeLists.txt include src tests
+          git cat-file -e "$baseline^{commit}"
+          work="$(mktemp -d /tmp/fibrewall-eh.XXXXXX)"
+          git archive "$candidate" | tar -x -C "$work" --transform='s,^,candidate/,'
+          git archive "$baseline" | tar -x -C "$work" --transform='s,^,baseline/,'
+          chown -R android-ci:android-ci "$work"
+          chmod 700 "$work"
+          echo "QUAL_WORK=$work" >> "$GITHUB_ENV"
+          printf 'Candidate %s\nBaseline %s\n' "$candidate" "$baseline"
+
+      - name: Build and test real Fibrewall and compare identical benchmarks
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(id -u android-ci)" = 1000
+          runuser -u android-ci -- env -i HOME=/home/android-ci PATH=/usr/bin:/bin LANG=C.UTF-8 \
+            bash "$GITHUB_WORKSPACE/tests/qualify-enginehost-native.sh" "$QUAL_WORK"
