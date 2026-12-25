@@ -40,5 +40,5 @@ jobs:
         run: |
           set -euo pipefail
           test "$(id -u android-ci)" = 1000
-          runuser -u android-ci -- env -i HOME=/home/android-ci PATH=/usr/bin:/bin LANG=C.UTF-8 \
+          runuser -u android-ci -- env -i HOME=/home/android-ci PATH=/opt/omw/android-ci/sdk/cmake/3.22.1/bin:/usr/bin:/bin LANG=C.UTF-8 \
             bash "$GITHUB_WORKSPACE/tests/qualify-enginehost-native.sh" "$QUAL_WORK"
