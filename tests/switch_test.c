@@ -15,6 +15,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <sched.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -152,6 +153,19 @@ static void scenario(int backend, const char *name, const char *self, const char
     close(ask[0]);
     close(answer[1]);
     if (error) return;
+    /* The supervisor should report a closed test pipe as a failed
+     * assertion, not disappear on SIGPIPE with buffered output. Set the
+     * disposition only after spawning the probe, and restore before
+     * starting the next backend; the child retains its original signals. */
+    struct sigaction ignore_pipe = {.sa_handler = SIG_IGN}, old_pipe;
+    sigemptyset(&ignore_pipe.sa_mask);
+    if (sigaction(SIGPIPE, &ignore_pipe, &old_pipe) != 0) {
+        expect(0, name, "supervisor reports broken pipes");
+        sbx_switch_free(s);
+        close(ask[1]);
+        close(answer[0]);
+        return;
+    }
     expect(sbx_switch_backend(s) == backend, name, "reports its backend");
     const struct {
         int active;
@@ -179,6 +193,7 @@ static void scenario(int backend, const char *name, const char *self, const char
     sbx_switch_free(s);
     close(ask[1]);
     close(answer[0]);
+    expect(sigaction(SIGPIPE, &old_pipe, NULL) == 0, name, "supervisor restores its signal disposition");
 }
 
 int main(int argc, char **argv) {
@@ -186,6 +201,7 @@ int main(int argc, char **argv) {
         snprintf(base, sizeof(base), "%s", argv[2]);
         return probe();
     }
+    setvbuf(stdout, NULL, _IOLBF, 0);
     char self[PATH_MAX], folder[PATH_MAX];
     ssize_t n = readlink("/proc/self/exe", self, sizeof(self) - 1);
     if (n < 0) return 2;

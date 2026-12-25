@@ -25,7 +25,7 @@ jobs:
           git -c credential.helper= -c "http.extraHeader=Authorization: Basic $header" fetch --no-tags origin "$GITHUB_SHA"
           git checkout --quiet --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          candidate=e3c68335b12bf2ec35a94e2b172cb4393446b178
+          candidate=5ffd91c789b3d50c692e58e50e52bcb5f3c6b62b
           baseline=fd93ad4051971ba209a9b0c506c50bbdf5b427f4
           git merge-base --is-ancestor "$candidate" HEAD
           git diff --exit-code "$candidate" HEAD -- CMakeLists.txt include src tests ':(exclude)tests/qualify-enginehost-native.sh'

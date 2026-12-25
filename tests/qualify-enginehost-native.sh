@@ -39,6 +39,18 @@ done
 # library changes between these measurements.
 cmp baseline/tests/sbx_bench.c candidate/tests/sbx_bench.c
 failed=0
+run_gate() {
+    local name="$1" status=0
+    shift
+    "$@" || status=$?
+    printf 'Qualification gate %s exit=%d\n' "$name" "$status"
+    if [ "$status" -ne 0 ]; then
+        if [ "$status" -gt 128 ]; then
+            printf 'Gate %s ended with signal %d (or equivalent shell status).\n' "$name" "$((status - 128))"
+        fi
+        failed=1
+    fi
+}
 # Observe the exact installed helpers before and after the untouched
 # tests. A missing helper is not a sandbox denial and fails this gate.
 observe_helpers() {
@@ -90,20 +102,20 @@ if [ ! -x /usr/bin/virgl_test_server ]; then
     failed=1
 fi
 printf '\n== Candidate contract ==\n'
-SBX_TEST_AREA=contract timeout 180 "$work/build-candidate/sbx_test" || failed=1
+run_gate contract env SBX_TEST_AREA=contract timeout 180 "$work/build-candidate/sbx_test"
 observe_helpers after-contract
 printf '\n== Candidate full confinement suite ==\n'
-timeout 240 "$work/build-candidate/sbx_test" || failed=1
+run_gate confinement timeout 240 "$work/build-candidate/sbx_test"
 observe_helpers after-full-suite
 printf '\n== Candidate switching suite (host policy left unchanged) ==\n'
-SBX_REQUIRE_VIEW=1 timeout 90 "$work/build-candidate/sbx_switch_test" || failed=1
+run_gate switching env SBX_REQUIRE_VIEW=1 timeout 90 "$work/build-candidate/sbx_switch_test"
 observe_helpers after-switching
 # Alternate order to make cache effects visible, preserve every result and
 # let real native control / confined error counts determine usability.
 for pair in "baseline candidate" "candidate baseline" "baseline candidate"; do
     for version in $pair; do
         printf '\n== Benchmark %s ==\n' "$version"
-        timeout 90 "$work/build-$version/sbx_bench" 20000 "$TMPDIR" || failed=1
+        run_gate "benchmark-$version" timeout 90 "$work/build-$version/sbx_bench" 20000 "$TMPDIR"
     done
 done
 exit "$failed"
