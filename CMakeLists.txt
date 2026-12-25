@@ -71,10 +71,15 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|aarch64|arm64)$")
   endif()
   if(ANDROID)
     set(SBX_EXEC_BASE -Wl,--image-base=${SBX_EXEC_ADDRESS})
+    set(SBX_EXEC_NO_PIE -Wl,-no-pie)
   else()
     set(SBX_EXEC_BASE -Wl,-Ttext-segment=${SBX_EXEC_ADDRESS})
+    # This is a compiler-driver option on Linux. Forwarding "-no-pie"
+    # to GNU ld can parse as "-n -o -pie": the link succeeds but
+    # produces a file named "-pie" with an RWX segment.
+    set(SBX_EXEC_NO_PIE -no-pie)
   endif()
-  target_link_options(sbx-exec PRIVATE -nostdlib -static -Wl,-no-pie ${SBX_EXEC_BASE} -fno-sanitize=all)
+  target_link_options(sbx-exec PRIVATE -nostdlib -static ${SBX_EXEC_NO_PIE} ${SBX_EXEC_BASE} -fno-sanitize=all)
 endif()
 
 if(SBX_SANITIZE)
