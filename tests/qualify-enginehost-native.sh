@@ -20,12 +20,28 @@ done
 # library changes between these measurements.
 cmp baseline/tests/sbx_bench.c candidate/tests/sbx_bench.c
 failed=0
+# Observe the exact installed helpers before and after the untouched
+# tests. A missing helper is not a sandbox denial and fails this gate.
+observe_helpers() {
+    printf '\n== Helper integrity: %s ==\n' "$1"
+    for version in baseline candidate; do
+        helper="$work/build-$version/sbx-exec"
+        library="$work/build-$version/libsbx_child.so"
+        stat -c '%n %s bytes %a %u:%g' "$helper" "$library" || failed=1
+        sha256sum "$helper" "$library" || failed=1
+        [ -x "$helper" ] && [ -r "$library" ] || failed=1
+    done
+}
+observe_helpers before-tests
 printf '\n== Candidate contract ==\n'
 SBX_TEST_AREA=contract timeout 180 "$work/build-candidate/sbx_test" || failed=1
+observe_helpers after-contract
 printf '\n== Candidate full confinement suite ==\n'
 timeout 240 "$work/build-candidate/sbx_test" || failed=1
+observe_helpers after-full-suite
 printf '\n== Candidate switching suite (host policy left unchanged) ==\n'
 timeout 90 "$work/build-candidate/sbx_switch_test" || failed=1
+observe_helpers after-switching
 # Alternate order to make cache effects visible, preserve every result and
 # let real native control / confined error counts determine usability.
 for pair in "baseline candidate" "candidate baseline" "baseline candidate"; do
