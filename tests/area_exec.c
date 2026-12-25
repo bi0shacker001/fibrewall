@@ -347,6 +347,8 @@ static char *exec_environment[] = {"SBX_EXEC_TEST=kept", "ASAN_OPTIONS=detect_le
  * Runs in each image of the chain: argv is self, "--exec-child", the
  * generations left, the library, the secret folder and the first pid.
  */
+static void own_sigsys_handler(int signal_number) { (void) signal_number; }
+
 static int exec_child_main(int argc, char **argv) {
     if (argc < 7) return 2;
     const char *self = argv[0], *library = argv[3], *secret_folder = argv[4], *not_executable = argv[6];
@@ -361,6 +363,10 @@ static int exec_child_main(int argc, char **argv) {
     EXPECT(!getenv("SBX_ADOPT") && !getenv("SBX_EXEC_HELPER_FD") && !getenv("SBX_CHILD_LIBRARY"), name);
     snprintf(name, sizeof(name), "exec %d: the program's own environment kept", left);
     EXPECT(getenv("SBX_EXEC_TEST") && strcmp(getenv("SBX_EXEC_TEST"), "kept") == 0, name);
+    int adjacent = 1;
+    for (int i = 0; i + 1 < argc; i++) adjacent &= argv[i + 1] == argv[i] + strlen(argv[i]) + 1;
+    snprintf(name, sizeof(name), "exec %d: the arguments lie end to end, as the kernel lays them out", left);
+    EXPECT(adjacent, name);
     char path[600];
     snprintf(path, sizeof(path), "%s/key", secret_folder);
     errno = 0;
@@ -369,7 +375,7 @@ static int exec_child_main(int argc, char **argv) {
     /* As bionic's linker does for debuggerd: a program's own SIGSYS handler is refused, and ours stays. */
     struct sigaction theirs;
     memset(&theirs, 0, sizeof(theirs));
-    theirs.sa_handler = SIG_DFL;
+    theirs.sa_handler = own_sigsys_handler;
     errno = 0;
     snprintf(name, sizeof(name), "exec %d: a program's own SIGSYS handler refused (EPERM)", left);
     EXPECT(sigaction(SIGSYS, &theirs, NULL) < 0 && errno == EPERM, name);
@@ -612,6 +618,88 @@ static int run_tree(const char *shell, const char *helper, const char *library, 
     return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
 }
 
+/* A statically linked program does its file work and starts others, with only sbx-exec's handler. */
+static int static_program_check(const char *self, const char *helper, const char *library) {
+    char program[600];
+    snprintf(program, sizeof(program), "%s", self);
+    char *slash = strrchr(program, '/');
+    if (!slash) return 1;
+    snprintf(slash + 1, sizeof(program) - (size_t) (slash + 1 - program), "sbx_static_child");
+    if (access(program, X_OK) != 0) {
+        printf("skip static: no statically linked test program was built\n");
+        return 0;
+    }
+    char key[600];
+    snprintf(key, sizeof(key), "%s/key", secret);
+    int failed = 0;
+    /*
+     * Once plain, once with the network filtered (which pins the broker's
+     * descriptor across each exec), once with brokered sockets, and once
+     * connecting under a network rule.
+     */
+    for (int mode = 0; mode <= 3; mode++) {
+        int ruled = mode == 3;
+        int filtered = mode == 1 || ruled, brokered = mode == 2;
+        /* Two listeners outside; the rule names the first. */
+        int listeners[2] = {-1, -1};
+        int ports[2] = {0, 0};
+        for (int i = 0; ruled && i < 2; i++) {
+            struct sockaddr_in at = {.sin_family = AF_INET, .sin_addr = {.s_addr = htonl(INADDR_LOOPBACK)}};
+            socklen_t length = sizeof(at);
+            listeners[i] = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+            if (listeners[i] < 0 || bind(listeners[i], (struct sockaddr *) &at, length) != 0 ||
+                listen(listeners[i], 4) != 0 || getsockname(listeners[i], (struct sockaddr *) &at, &length) != 0) return 1;
+            ports[i] = ntohs(at.sin_port);
+        }
+        int pair[2];
+        if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair) != 0) return 1;
+        struct sbx_policy *policy = sbx_policy_new();
+        sbx_policy_add(policy, "/", SBX_READ);
+        sbx_policy_add(policy, "/dev/null", SBX_READ | SBX_WRITE);
+        sbx_policy_add(policy, save, SBX_READ | SBX_WRITE);
+        sbx_policy_add(policy, secret, SBX_DENY);
+        if (brokered) sbx_policy_set_net(policy, SBX_NET_CONNECT | SBX_NET_LISTEN);
+        char numbers[32];
+        snprintf(numbers, sizeof(numbers), "%d %d", ports[0], ports[1]);
+        if (ruled) {
+            char line[64];
+            snprintf(line, sizeof(line), "allow out tcp loopback port %d", ports[0]);
+            if (sbx_policy_net_rule(policy, line) != 0) return 1;
+        }
+        if (sbx_broker_start(policy, pair[0]) != 0) return 1;
+        unsigned flags = SBX_LOCK_CONTAIN;
+        if (brokered) flags = (flags & ~SBX_LOCK_SOCKETS) | SBX_LOCK_UNIX | SBX_LOCK_INET;
+        if (filtered) flags = (flags & ~SBX_LOCK_SOCKETS) | SBX_LOCK_NET_BROKERED | SBX_LOCK_NET_FILTER;
+        /* A filtered program cannot replace the broker's descriptor, so it goes where programs do not look. */
+        int connection = fcntl(pair[1], F_DUPFD, 500);
+        if (connection < 0) return 1;
+        close(pair[1]);
+        pair[1] = connection;
+        fflush(stdout);
+        pid_t child = fork();
+        if (child == 0) {
+            struct sbx_lockdown_options options = {.flags = flags, .exec_helper = helper, .child_library = library};
+            if (sbx_lockdown(pair[1], &options) != 0) _exit(120);
+            char *argv[] = {program, save, ruled ? numbers : key, ruled ? "filtered" : brokered ? "sockets" : NULL, NULL};
+            char *envp[] = {"PATH=/usr/bin:/bin", NULL};
+            execve(program, argv, envp);
+            _exit(121);
+        }
+        int status = 0;
+        waitpid(child, &status, 0);
+        close(pair[1]);
+        for (int i = 0; ruled && i < 2; i++) close(listeners[i]);
+        int code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+        char name[200];
+        snprintf(name, sizeof(name), "static: %s from a statically linked program%s (exit %d)",
+                 ruled ? "connects follow the rules" : brokered ? "brokered sockets" : "files, folders and exec",
+                 filtered ? ", network filtered" : "", code);
+        EXPECT(code == 0, name);
+        failed |= code != 0;
+    }
+    return failed;
+}
+
 static int program_tree_check(const char *self) {
 #if !defined(__x86_64__) && !defined(__aarch64__)
     (void) self;
@@ -636,7 +724,7 @@ static int program_tree_check(const char *self) {
              shell, game, secret);
     write_file(script_path, body);
     chmod(script_path, 0755);
-    int failed = 0;
+    int failed = static_program_check(self, helper, library);
     static const char *const meanings[] = {
         [11] = "an allowed file", [12] = "the secret refused", [13] = "ls", [14] = "a nested shell",
         [15] = "a pipe", [16] = "a #! script", [17] = "the secret read while learning", [120] = "lockdown",
@@ -672,6 +760,49 @@ static int program_tree_check(const char *self) {
             EXPECT(seen[1].refused >= 1, name);
         }
         failed |= code != 0 || execs < 6;
+    }
+    /* The same tree with the network filtered: each exec must keep the broker where the filter expects it. */
+    {
+        int pair[2];
+        if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair) != 0) return 1;
+        struct sbx_policy *filtered = sbx_policy_new();
+        sbx_policy_add(filtered, "/", SBX_READ);
+        sbx_policy_add(filtered, "/dev/null", SBX_READ | SBX_WRITE);
+        sbx_policy_add(filtered, secret, SBX_DENY);
+        if (sbx_broker_start(filtered, pair[0]) != 0) return 1;
+        unsigned flags = (SBX_LOCK_CONTAIN & ~SBX_LOCK_SOCKETS) | SBX_LOCK_NET_BROKERED | SBX_LOCK_NET_FILTER;
+        int code = run_tree(shell, helper, library, pair[1], flags, 1, NULL);
+        close(pair[1]);
+        char name[200];
+        snprintf(name, sizeof(name), "tree: the same with the network filtered (exit %d)", code);
+        EXPECT(code == 0, name);
+        failed |= code != 0;
+    }
+    /* A program that resets every signal before it runs another, as libuv does. */
+    {
+        int pair[2];
+        if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair) != 0) return 1;
+        struct sbx_policy *open_policy = sbx_policy_new();
+        sbx_policy_add(open_policy, "/", SBX_READ);
+        if (sbx_broker_start(open_policy, pair[0]) != 0) return 1;
+        fflush(stdout);
+        pid_t child = fork();
+        if (child == 0) {
+            struct sbx_lockdown_options options = {.flags = SBX_LOCK_CONTAIN, .exec_helper = helper, .child_library = library};
+            if (sbx_lockdown(pair[1], &options) != 0) _exit(1);
+            if (signal(SIGSYS, SIG_DFL) == SIG_ERR) _exit(2);
+            if (open(shell, O_RDONLY) < 0) _exit(3);  /* still trapped and answered */
+            if (signal(SIGSYS, SIG_IGN) != SIG_ERR) _exit(4);
+            _exit(0);
+        }
+        int status = 0;
+        waitpid(child, &status, 0);
+        close(pair[1]);
+        int code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+        char name[200];
+        snprintf(name, sizeof(name), "tree: resetting SIGSYS to its default is accepted and changes nothing (exit %d)", code);
+        EXPECT(code == 0, name);
+        failed |= code != 0;
     }
     /* The first process attached by libsbx_child.so from the environment, as a host starts Wine. */
     char broker_path[400];

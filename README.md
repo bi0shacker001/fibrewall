@@ -74,6 +74,29 @@ Not built yet:
 
 ### Releases
 
+- **v0.7.0** (2026-12-12): restrictions that go on and off while the program
+  runs (`include/sbx_switch.h`). A program starts confined with only chosen
+  paths protected and hidden, and the host turns further restrictions on and off.
+  On Linux with unprivileged user namespaces the kernel enforces them at nearly
+  full speed; elsewhere, Android included, the broker does. New calls only:
+  nothing existing changes.
+- **v0.6.5** (2026-12-12): the sandbox protects itself. A confined process can
+  never write, replace or move the host program, `sbx-exec` or
+  `libsbx_child.so`, whatever the policy grants or the decider answers.
+- **v0.6.4** (2026-12-12):
+  - Statically linked programs can open and connect sockets when the network is filtered by rules; they got `ENOSYS`. Names still need a proxy: their UDP lookups are not answered.
+
+- **v0.6.3** (2026-12-11):
+  - Security: a read-only or denied rule inside a writable one could be got around by renaming a folder above it, or by renaming or linking another folder into that name. Both are now refused. Hosts that nest such rules should update.
+  - Statically linked programs can `connect` and `bind` with `SBX_LOCK_UNIX`, so they keep their network when Unix sockets are brokered.
+
+- **v0.6.2** (2026-12-11): fixes for running whole program trees (shells, Node, Codex) confined:
+  - With `SBX_LOCK_NET_FILTER`, programs can be exec'd again: the broker's descriptor keeps its number across the exec.
+  - `signal(SIGSYS, SIG_DFL)` succeeds and changes nothing, so libuv (Node) can start programs.
+  - Statically linked programs can create, rename and remove files, change folder and exec.
+  - The descriptors that cross an exec sit on high numbers, where a shell redirect does not overwrite them.
+  - `argv` and the environment are laid out as the kernel does, so setting the process title no longer crashes (npm did).
+
 - **v0.6.1** (2026-11-05): the rest of the code-quality review ([Droidtop/tracker#767](https://github.com/Droidtop/tracker/issues/767)):
   - `sbx_attach_from_environment` refuses an over-long broker path, token, helper or library (`-ENAMETOOLONG`) instead of cutting it to a different one.
   - One check of `sbx_open`'s flags, shared by Linux and both Windows sides.
