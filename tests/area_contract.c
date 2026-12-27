@@ -10,7 +10,59 @@
 
 /* ---- The confinement contract: sbx_negotiate's report, and sbx_lockdown_checked's gate. ---- */
 
+static void contract_policy_check(void) {
+    struct sbx_contract_policy policy = {
+        .size = sizeof(policy),
+        .version = SBX_CONTRACT_VERSION_1,
+        .required = SBX_G_NET_FILTERED,
+        .preferred = SBX_G_TREE_TEARDOWN,
+        .forbidden = SBX_R_NETWORK_ANY | SBX_R_INHERITED_HANDLES,
+    };
+    struct sbx_contract_evidence evidence = {
+        .size = sizeof(evidence),
+        .version = SBX_CONTRACT_VERSION_1,
+        .residual_present = SBX_R_NETWORK_ANY,
+    };
+    struct sbx_contract_result result = {.size = sizeof(result)};
+
+    EXPECT(sbx_contract_evaluate(&policy, NULL, &result) == -ENOTSUP &&
+               result.version == SBX_CONTRACT_VERSION_1 && result.missing_required == policy.required &&
+               result.missing_preferred == policy.preferred && result.forbidden_unverified == policy.forbidden &&
+               result.forbidden_present == 0,
+           "contract v1: a backend without evidence cannot satisfy the policy");
+    EXPECT(sbx_contract_evaluate(&policy, &evidence, &result) == -EPERM &&
+               result.missing_required == SBX_G_NET_FILTERED && result.missing_preferred == SBX_G_TREE_TEARDOWN &&
+               result.forbidden_present == SBX_R_NETWORK_ANY && result.forbidden_unverified == SBX_R_INHERITED_HANDLES,
+           "contract v1: report missing enforcement, present authority and unverified authority separately");
+
+    evidence.guarantees = SBX_G_NET_FILTERED;
+    evidence.residual_present = 0;
+    evidence.residual_absent = policy.forbidden;
+    EXPECT(sbx_contract_evaluate(&policy, &evidence, &result) == 0 && result.missing_required == 0 &&
+               result.missing_preferred == SBX_G_TREE_TEARDOWN &&
+               result.forbidden_present == 0 && result.forbidden_unverified == 0,
+           "contract v1: preferences remain advisory when every strict requirement is met");
+
+    evidence.residual_present = SBX_R_NETWORK_ANY;
+    EXPECT(sbx_contract_evaluate(&policy, &evidence, &result) == -EINVAL && result.missing_preferred == 0,
+           "contract v1: contradictory evidence clears the previous result and is rejected");
+    evidence.residual_present = 0;
+
+    policy.version++;
+    EXPECT(sbx_contract_evaluate(&policy, &evidence, &result) == -EINVAL, "contract v1: reject an unknown version");
+    policy.version = SBX_CONTRACT_VERSION_1;
+    policy.size = sizeof(policy) - 1;
+    EXPECT(sbx_contract_evaluate(&policy, &evidence, &result) == -EINVAL, "contract v1: reject a truncated policy");
+    policy.size = sizeof(policy);
+    policy.forbidden |= UINT64_C(1) << 63;
+    EXPECT(sbx_contract_evaluate(&policy, &evidence, &result) == -EINVAL, "contract v1: reject unknown residual bits");
+    policy.forbidden = evidence.residual_absent;
+    policy.required |= UINT64_C(1) << 63;
+    EXPECT(sbx_contract_evaluate(&policy, &evidence, &result) == -EINVAL, "contract v1: reject unknown guarantees");
+}
+
 static int contract_check(void) {
+    contract_policy_check();
     struct sbx_report r;
     struct sbx_requirements req;
 

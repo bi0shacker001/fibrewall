@@ -329,6 +329,16 @@ static int pathops_check(void) {
         EXPECT(fd >= 0 && write(fd, "four", 4) == 4, "pathops: a file in the writable rule");
         if (fd >= 0) close(fd);
         struct stat a, b;
+        /* Exercise the syscall even when the build headers predate it. */
+        errno = 0;
+        EXPECT(syscall(452L, AT_FDCWD, source, 0640, 0) == -1 && errno == ENOSYS,
+               "pathops: fchmodat2 explicitly requests the older-call fallback");
+        EXPECT(fchmodat(AT_FDCWD, source, 0640, 0) == 0 &&
+                   stat(source, &a) == 0 && (a.st_mode & 0777) == 0640,
+               "pathops: fchmodat changes mode in the writable rule");
+        errno = 0;
+        EXPECT(fchmodat(AT_FDCWD, data, 0600, 0) == -1 && errno == EACCES,
+               "pathops: fchmodat refuses a mode change in a read-only rule");
         if (host_links) {
             EXPECT(link(source, hard) == 0, "pathops: link between two writable names");
             EXPECT(stat(source, &a) == 0 && stat(hard, &b) == 0 && a.st_ino == b.st_ino, "pathops: and both name one file");

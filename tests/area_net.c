@@ -817,6 +817,8 @@ static int net_filter_check(void) {
                sbx_policy_net_rule(parse, "ask in tcp local port 22000") == 0 &&
                sbx_policy_net_rule(parse, "allow out any") == 0 &&
                sbx_policy_net_rule(parse, "allow out tcp 2001:db8::/32") == 0 &&
+               sbx_policy_net_rule(parse, "allow out udp 2001:db8::/32 port 0-65535") == 0 &&
+               sbx_policy_net_rule(parse, "allow out tcp 192.0.2.1 port 00443") == 0 &&
                sbx_policy_net_rule(parse, "allow out tcp *.example.org port 443") == 0 &&
                sbx_policy_net_rule(parse, "allow dns any") == 0;
     EXPECT(good, "net filter: rule lines parse");
@@ -828,6 +830,12 @@ static int net_filter_check(void) {
               sbx_policy_net_rule(parse, "allow out tcp bad..name") == -EINVAL &&
               sbx_policy_net_rule(parse, "allow") == -EINVAL;
     EXPECT(bad, "net filter: malformed rule lines are refused");
+    EXPECT(sbx_policy_net_rule(parse, "allow out tcp 192.0.2.1 port +443") == -EINVAL,
+           "net filter: signed single port is refused");
+    EXPECT(sbx_policy_net_rule(parse, "deny out tcp 2001:db8::/32 port 443-+445") == -EINVAL,
+           "net filter: signed upper port is refused");
+    EXPECT(sbx_policy_net_rule(parse, "allow out udp any port -0") == -EINVAL,
+           "net filter: signed zero port is refused");
     sbx_policy_free(parse);
 
     /* The contract reports filtering only when the filter is installed. */

@@ -187,14 +187,17 @@ static int is_unspecified(const struct netp_addr *a) {
 /* ---- Parsing ---- */
 
 static int parse_port(const char *word, unsigned *lo, unsigned *hi) {
+    /* strtoul also accepts signs and leading whitespace. Port endpoints are digits. */
+    if (*word < '0' || *word > '9') return -EINVAL;
     char *end;
     unsigned long a = strtoul(word, &end, 10);
-    if (end == word || a > 65535) return -EINVAL;
+    if (a > 65535) return -EINVAL;
     unsigned long b = a;
     if (*end == '-') {
         const char *second = end + 1;
+        if (*second < '0' || *second > '9') return -EINVAL;
         b = strtoul(second, &end, 10);
-        if (end == second || b > 65535 || b < a) return -EINVAL;
+        if (b > 65535 || b < a) return -EINVAL;
     }
     if (*end) return -EINVAL;
     *lo = (unsigned) a;
