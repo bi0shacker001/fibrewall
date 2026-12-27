@@ -2,9 +2,18 @@ name: ci
 
 on:
   push:
-    branches-ignore: [develop]
-  pull_request:
+    branches: [main]
   workflow_dispatch:
+    inputs:
+      source_ref:
+        description: Branch, tag or full source commit to qualify without publication
+        type: string
+        required: true
+        default: develop
+      source_sha:
+        description: Expected full source commit SHA
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -24,7 +33,17 @@ jobs:
             cc: clang
             sanitize: ON
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.source_ref || github.sha }}
+          persist-credentials: false
+      - name: Verify immutable source revision
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.event_name == 'workflow_dispatch' && inputs.source_sha || github.sha }}
+        run: |
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
       - name: Kernel
         run: uname -a; cat /proc/sys/kernel/seccomp/actions_avail
       - name: The GPU proxy's test pieces (virglrenderer's vtest server, Mesa's virgl driver and eglinfo)
@@ -48,7 +67,17 @@ jobs:
     name: broker fuzz
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.source_ref || github.sha }}
+          persist-credentials: false
+      - name: Verify immutable source revision
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.event_name == 'workflow_dispatch' && inputs.source_sha || github.sha }}
+        run: |
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
       - name: Install the clang runtime (libFuzzer + ASan)
         run: |
           ver=$(clang --version | sed -n 's/.*version \([0-9][0-9]*\).*/\1/p' | head -1)
@@ -74,7 +103,17 @@ jobs:
     if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-24.04-arm
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.source_ref || github.sha }}
+          persist-credentials: false
+      - name: Verify immutable source revision
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.event_name == 'workflow_dispatch' && inputs.source_sha || github.sha }}
+        run: |
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
       - name: The GPU proxy's test pieces (virglrenderer's vtest server, Mesa's virgl driver and eglinfo)
         run: sudo apt-get update -qq && sudo apt-get install -y -qq virgl-server mesa-utils libegl-mesa0 libgl1-mesa-dri mesa-vulkan-drivers vulkan-tools
       - name: Build
@@ -91,7 +130,17 @@ jobs:
     # The Windows backend: an AppContainer and job object at spawn, an explicit broker (docs/design.md, "Windows").
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.source_ref || github.sha }}
+          persist-credentials: false
+      - name: Verify immutable source revision
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.event_name == 'workflow_dispatch' && inputs.source_sha || github.sha }}
+        run: |
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
       - name: Windows version
         run: cmd /c ver
       - name: Build
@@ -109,7 +158,17 @@ jobs:
         # 64-bit only (Droidtop/tracker#646): a 32-bit build stops at an #error in lockdown.c.
         abi: [arm64-v8a, x86_64]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.source_ref || github.sha }}
+          persist-credentials: false
+      - name: Verify immutable source revision
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.event_name == 'workflow_dispatch' && inputs.source_sha || github.sha }}
+        run: |
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
       - name: Build with the NDK
         run: |
           cmake -S . -B build             -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake"             -DANDROID_ABI=${{ matrix.abi }} -DANDROID_PLATFORM=android-26
@@ -122,7 +181,17 @@ jobs:
       matrix:
         api: [28, 34]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.source_ref || github.sha }}
+          persist-credentials: false
+      - name: Verify immutable source revision
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.event_name == 'workflow_dispatch' && inputs.source_sha || github.sha }}
+        run: |
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
       - name: Build with the NDK
         run: |
           cmake -S . -B build             -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake"             -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=android-26
