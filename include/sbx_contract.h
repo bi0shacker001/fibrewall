@@ -110,23 +110,6 @@ struct sbx_report {
     uint32_t stage;            /* SBX_REPORT_*; initialize to UNKNOWN before calling older libraries */
 };
 
-#ifndef _WIN32
-/*
- * A dry run: what a launch with these options and policy would enforce on
- * this backend, filled into *report, without starting or locking anything.
- * options points to a struct sbx_lockdown_options on Linux and Android.
- * Returns 0 when every required guarantee would hold and no forbidden
- * residual would remain, -EPERM when not or when a forbidden residual is
- * unknown (report->reason says why), or another negative errno for a
- * malformed argument. Malformed options or requirements leave stage UNKNOWN
- * and no effective guarantees. A valid proposal has stage PLANNED.
- * Callers must not use it to attest confinement. A learning proposal is
- * advisory: it can negotiate without enforcement requirements, reports no
- * effective guarantees, and may leave network, socket, and signal access.
- */
-int sbx_negotiate(const struct sbx_policy *policy, const void *options, const struct sbx_requirements *requirements,
-                  struct sbx_report *report);
-
 #define SBX_CONTRACT_VERSION_1 1u
 
 /* Version 1 uses the SBX_G_* and SBX_R_* vocabulary above. */
@@ -161,6 +144,22 @@ struct sbx_contract_result {
 };
 
 #ifndef _WIN32
+/*
+ * A dry run: what a launch with these options and policy would enforce on
+ * this backend, filled into *report, without starting or locking anything.
+ * options points to a struct sbx_lockdown_options on Linux and Android.
+ * Returns 0 when every required guarantee would hold and no forbidden
+ * residual would remain, -EPERM when not or when a forbidden residual is
+ * unknown (report->reason says why), or another negative errno for a
+ * malformed argument. Malformed options or requirements leave stage UNKNOWN
+ * and no effective guarantees. A valid proposal has stage PLANNED.
+ * Callers must not use it to attest confinement. A learning proposal is
+ * advisory: it can negotiate without enforcement requirements, reports no
+ * effective guarantees, and may leave network, socket, and signal access.
+ */
+int sbx_negotiate(const struct sbx_policy *policy, const void *options, const struct sbx_requirements *requirements,
+                  struct sbx_report *report);
+
 /*
  * Compare a versioned policy with backend evidence. This neither probes nor
  * installs enforcement. NULL evidence means the backend has no assessment.
