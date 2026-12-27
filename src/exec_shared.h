@@ -24,12 +24,28 @@
     X(open) X(creat) X(stat) X(lstat) X(access) X(readlink) X(mkdir) X(unlink) X(rmdir) X(rename) X(chmod)
 
 /*
- * The calls sbx-exec's own handler routes to the broker while the loader
- * runs (exec_helper.c, dispatch); everything else waits for the full
- * handler. It must stay a subset of the library's (#767): sbx_test checks it.
+ * The path calls sbx-exec's own handler routes to the broker (exec_helper.c,
+ * dispatch): while the loader runs, and for as long as a statically linked
+ * program does, which never loads the child library. It must stay a subset
+ * of the library's (#767): sbx_test checks it. The handler also takes execve,
+ * linkat, symlinkat, truncate and utimensat.
  */
-#define SBXE_HELPER_CALLS(X) X(openat) X(newfstatat) X(faccessat) X(faccessat2) X(readlinkat) X(statfs) X(getcwd)
-#define SBXE_HELPER_LEGACY_CALLS(X) X(open) X(stat) X(lstat) X(access) X(readlink)
+#define SBXE_HELPER_CALLS(X) \
+    X(openat) X(newfstatat) X(faccessat) X(faccessat2) X(readlinkat) X(mkdirat) X(unlinkat) X(renameat2) \
+    X(statfs) X(chdir) X(fchdir) X(getcwd) X(fchmodat)
+#define SBXE_HELPER_LEGACY_CALLS(X) \
+    X(open) X(creat) X(stat) X(lstat) X(access) X(readlink) X(mkdir) X(unlink) X(rmdir) X(rename) X(chmod)
+
+/*
+ * Where the descriptors handed across an exec are put (the first free one from
+ * here, or any when the limit is lower): programs choose low numbers for
+ * themselves, and a redirect onto one of these would cut the program off.
+ */
+#define SBXE_HIGH_FD 500
+
+/* Flags of sbx.h, which sbx-exec cannot include; lockdown.c checks they agree. */
+#define SBXE_LOCK_NET_FILTER 0x10000u
+#define SBXE_LOCK_UNIX 0x80u
 
 /* The trap data of a brokered call (lockdown.c's SBX_TRAP_DATA). */
 #define SBXE_TRAP_DATA 0x5b0

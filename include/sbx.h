@@ -32,10 +32,10 @@
 #define SBX_H
 
 /* The release this header belongs to (git tag v<SBX_VERSION>). */
-#define SBX_VERSION "0.6.1"
+#define SBX_VERSION "0.7.0"
 #define SBX_VERSION_MAJOR 0
-#define SBX_VERSION_MINOR 6
-#define SBX_VERSION_PATCH 1
+#define SBX_VERSION_MINOR 7
+#define SBX_VERSION_PATCH 0
 
 #include <stdint.h>
 #include <sys/types.h>
@@ -144,6 +144,9 @@ int sbx_open(const char *path, unsigned flags, sbx_handle *out);
  * closed or replaced (close, dup2 and dup3 onto it answer EPERM;
  * close_range answers ENOSYS). The destinations are the policy's
  * (sbx_policy_net_rule). -EINVAL without SBX_LOCK_NET_BROKERED.
+ *
+ * The program cannot close or replace the broker's descriptor (EPERM), so
+ * give it a high number: shells and libraries choose low ones for themselves.
  */
 #define SBX_LOCK_NET_FILTER 0x10000u
 
@@ -200,6 +203,8 @@ int sbx_open(const char *path, unsigned flags, sbx_handle *out);
  * broker and sbx_lockdown_options.exec_helper and .child_library; not with
  * SBX_LOCK_PASSTHROUGH. A program's own SIGSYS handler is refused (EPERM)
  * as without it; the library installs each new image's handler itself.
+ * Asking for SIGSYS's default answers success and changes nothing, since
+ * libuv and others reset every signal before they run a program.
  */
 #define SBX_LOCK_EXEC 0x1000u
 /*
@@ -647,6 +652,10 @@ void sbx_policy_free(struct sbx_policy *policy);
  * On Windows the path is a drive or UNC path, matched case-insensitively,
  * and a rule covers the name as given (the broker checks where each open
  * really leads). Returns 0 or a negative errno.
+ *
+ * A rule inside a writable one may allow less (a read-only or denied file in a
+ * writable project). The folders above it then cannot be renamed, nor can
+ * anything be renamed or linked into their names, so it stays protected.
  */
 int sbx_policy_add(struct sbx_policy *policy, const char *path, unsigned mode);
 

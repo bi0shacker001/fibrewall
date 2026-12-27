@@ -5,7 +5,7 @@ This describes the filesystem backends in the source tree. The
 
 | Platform | Available in Fibrewall | Limits and unsupported modes |
 | --- | --- | --- |
-| Linux (x86-64, arm64) | Seccomp routes supported path calls to the trusted broker in brokered mode. The broker applies path rules and aliases, then operates using its own credentials and checked parent directories. | Mount namespaces, overlay views and Landlock are unimplemented here. Descriptors already held by the worker retain authority. |
+| Linux (x86-64, arm64) | Seccomp routes supported path calls to the trusted broker in brokered mode. The broker applies path rules and aliases, then operates using its own credentials and checked parent directories. | Brokered lockdown is separate from the optional Linux `sbx_switch` view backend (namespaces, mount views and Landlock). Each mode needs its own evidence; descriptors already held retain authority. |
 | Android (arm64-v8a, x86_64, NDK API 26 target) | The same seccomp and broker backend. A host using an isolated process can enable folders-by-path when policy restricts transferring directory descriptors. | The app launcher and device policy determine the actual identities and SELinux domains. Broker operations and descriptor use remain subject to device policy. Linux desktop namespace and overlay modes are unsupported by this adapter. |
 | Windows | `sbx_spawn` uses AppContainer and a job object. `sbx_open` sends an explicit request to the broker. Direct file access is governed by the worker's token and the object's ACL. | Broker rules apply to broker requests. Objects accessible to the AppContainer and handles made available at launch are separate sources of filesystem access. Transparent path-call brokering is unsupported. |
 | macOS | No filesystem backend ships in this tree. | App Sandbox and a broker are candidates for future design. Filesystem enforcement via Fibrewall is unsupported. |
@@ -24,6 +24,12 @@ operations to the kernel. Learning mode is for observation. Assess these
 configurations against the required guarantees through the
 [confinement contract](design.md#the-confinement-contract-built-2026-10-29-droidtoptracker651), including
 any inherited descriptors.
+
+The Linux-only 0.7 switching API provides a separate view backend and a
+brokered switching backend. Do not infer the view backend's availability
+from static brokered-lockdown checks: qualify the actual host namespace
+support and switching behavior. See the current project design and
+`tests/switch_test.c` for the separate acceptance conditions.
 
 ## SELinux and TOMOYO integration
 

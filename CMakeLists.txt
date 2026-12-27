@@ -1,7 +1,7 @@
 # sandbox: a process sandbox library (seccomp lockdown + syscall broker).
 # Copyright (C) 2026 the sandbox authors. GPL-3.0-or-later.
 cmake_minimum_required(VERSION 3.18)
-project(fibrewall VERSION 0.6.1 LANGUAGES C)
+project(fibrewall VERSION 0.7.0 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -45,9 +45,10 @@ endif()
 
 find_package(Threads REQUIRED)
 
-add_library(sbx STATIC src/lockdown.c src/broker.c src/net.c src/zones.c src/spawn.c src/open.c src/attach.c src/contract.c)
+add_library(sbx STATIC src/lockdown.c src/broker.c src/net.c src/zones.c src/spawn.c src/open.c src/attach.c src/contract.c
+            src/switch.c src/view.c)
 target_include_directories(sbx PUBLIC include PRIVATE src)
-target_link_libraries(sbx PUBLIC Threads::Threads)
+target_link_libraries(sbx PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
 target_compile_options(sbx PRIVATE -Wall -Wextra -Werror -fvisibility=hidden)
 set_target_properties(sbx PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
@@ -86,12 +87,28 @@ if(SBX_TESTS)
   add_executable(sbx_bench tests/sbx_bench.c)
   target_link_libraries(sbx_bench PRIVATE sbx)
   target_compile_options(sbx_bench PRIVATE -Wall -Wextra -Werror -O2)
+  add_executable(sbx_switch_test tests/switch_test.c)
+  target_link_libraries(sbx_switch_test PRIVATE sbx)
+  target_compile_options(sbx_switch_test PRIVATE -Wall -Wextra -Werror)
   add_executable(sbx_test tests/sbx_test.c)
   target_link_libraries(sbx_test PRIVATE sbx)
   # src/ for protocol.h: the broker-protocol harness builds requests in the real wire format.
   target_include_directories(sbx_test PRIVATE src)
   # Frame records in the test's own functions: the fault test walks them (fault_check).
   target_compile_options(sbx_test PRIVATE -Wall -Wextra -Werror -fno-omit-frame-pointer)
+  # A statically linked program for the test to run confined, where a static libc is installed.
+  if(NOT ANDROID AND NOT SBX_SANITIZE)
+    include(CheckCSourceCompiles)
+    set(CMAKE_REQUIRED_LINK_OPTIONS -static)
+    check_c_source_compiles("int main(void) { return 0; }" SBX_HAVE_STATIC_LIBC)
+    unset(CMAKE_REQUIRED_LINK_OPTIONS)
+    if(SBX_HAVE_STATIC_LIBC)
+      add_executable(sbx_static_child tests/static_child.c)
+      target_compile_options(sbx_static_child PRIVATE -Wall -Wextra -Werror)
+      target_link_options(sbx_static_child PRIVATE -static)
+      add_dependencies(sbx_test sbx_static_child)
+    endif()
+  endif()
 endif()
 
 # The broker fuzz target (tests/fuzz_broker.c): clang's libFuzzer + ASan/UBSan on the request path.
@@ -102,7 +119,7 @@ if(SBX_FUZZ)
   target_include_directories(fuzz_broker PRIVATE src include)
   target_compile_options(fuzz_broker PRIVATE -g -O1 -fno-omit-frame-pointer -fsanitize=fuzzer,address,undefined)
   target_link_options(fuzz_broker PRIVATE -fsanitize=fuzzer,address,undefined)
-  target_link_libraries(fuzz_broker PRIVATE Threads::Threads)
+  target_link_libraries(fuzz_broker PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
 endif()
 
 # The native-kind feasibility probe: GPU drawing from a locked-down process with no ART (Android only).

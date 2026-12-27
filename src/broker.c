@@ -38,6 +38,7 @@
 #include "net.h"
 
 #include <dirent.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -116,6 +117,8 @@ struct sbx_policy {
     void (*attached_free)(void *);
     int refs;           /* the host's, plus one per broker thread that outlives a request (accept, relays) */
     int folders_by_path;  /* sbx_policy_set_folders_by_path */
+    struct sbx_policy *other;  /* sbx_policy_set_other */
+    int use_other;
 };
 
 static void default_audit(void *context, const struct sbx_access *access, int result) {
@@ -312,6 +315,7 @@ static void gpu_proxy_free(struct gpu_proxy *g);
 void sbx_policy_free(struct sbx_policy *policy) {
     if (!policy) return;
     if (__atomic_sub_fetch(&policy->refs, 1, __ATOMIC_ACQ_REL) > 0) return;
+    sbx_policy_free(policy->other);
     if (policy->attached_free) policy->attached_free(policy->attached);
     gpu_proxy_free(policy->gpu);
     netp_free(policy->netp);
@@ -328,6 +332,14 @@ void sbx_policy_free(struct sbx_policy *policy) {
     free(policy->tree);
     free(policy);
 }
+
+void sbx_policy_set_other(struct sbx_policy *policy, struct sbx_policy *other) { policy->other = other; }
+
+void sbx_policy_use_other(struct sbx_policy *policy, int on) {
+    __atomic_store_n(&policy->use_other, on != 0, __ATOMIC_RELEASE);
+}
+
+void sbx_policy_keep(struct sbx_policy *policy) { policy_hold(policy); }
 
 void sbx_policy_set_decider(struct sbx_policy *policy, sbx_decide_fn decide, void *context) {
     if (!policy) return;
@@ -524,6 +536,92 @@ static const struct rule *matching_rule(const struct sbx_policy *policy, const c
     return best;
 }
 
+/*
+ * ---- The sandbox's own files ----
+ *
+ * A process that could rewrite the broker's program, the exec helper or the
+ * child library would decide its own rules at the next start, however wide or
+ * narrow today's are. So they are read-only whatever the policy says.
+ */
+#define OWN_FILES_MAX 16
+static char *own_files[OWN_FILES_MAX];
+static unsigned own_count;
+static pthread_mutex_t own_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_once_t own_once = PTHREAD_ONCE_INIT;
+
+void sbx_own_file(const char *path) {
+    if (!path) return;
+    char *real = realpath(path, NULL);
+    /* Not there yet: still kept, so nothing can be planted under its name. */
+    if (!real && path[0] == '/') real = strdup(path);
+    if (!real) return;
+    pthread_mutex_lock(&own_lock);
+    unsigned count = own_count;
+    unsigned i = 0;
+    while (i < count && strcmp(own_files[i], real) != 0) i++;
+    if (i == count && count < OWN_FILES_MAX) {
+        own_files[count] = real;
+        __atomic_store_n(&own_count, count + 1, __ATOMIC_RELEASE);
+    } else {
+        free(real);
+    }
+    pthread_mutex_unlock(&own_lock);
+}
+
+/* A program or library, and the helpers installed beside it. */
+static void own_install(const char *path) {
+    char *real = realpath(path, NULL);
+    if (!real) return;
+    sbx_own_file(real);
+    char *slash = strrchr(real, '/');
+    if (slash) {
+        static const char *const helpers[] = {"sbx-exec", "libsbx_child.so"};
+        for (size_t i = 0; i < sizeof(helpers) / sizeof(helpers[0]); i++) {
+            char beside[SBX_PATH_MAX];
+            int n = snprintf(beside, sizeof(beside), "%.*s/%s", (int) (slash - real), real, helpers[i]);
+            if (n > 0 && (size_t) n < sizeof(beside)) sbx_own_file(beside);
+        }
+    }
+    free(real);
+}
+
+static void own_find(void) {
+    own_install("/proc/self/exe");
+    /* The library's own object, when it is not part of the program. */
+    Dl_info info;
+    if (dladdr((void *) &sbx_own_file, &info) && info.dli_fname && info.dli_fname[0] == '/') {
+        own_install(info.dli_fname);
+    }
+}
+
+unsigned sbx_own_files(const char **out, unsigned max) {
+    pthread_once(&own_once, own_find);
+    unsigned count = __atomic_load_n(&own_count, __ATOMIC_ACQUIRE);
+    if (count > max) count = max;
+    for (unsigned i = 0; i < count; i++) out[i] = own_files[i];
+    return count;
+}
+
+/* Whether path is one of them. */
+static int is_own_file(const char *path) {
+    pthread_once(&own_once, own_find);
+    unsigned count = __atomic_load_n(&own_count, __ATOMIC_ACQUIRE);
+    for (unsigned i = 0; i < count; i++) {
+        if (strcmp(own_files[i], path) == 0) return 1;
+    }
+    return 0;
+}
+
+/* Whether one of them lies under path. */
+static int holds_own_file(const char *path, size_t length) {
+    pthread_once(&own_once, own_find);
+    unsigned count = __atomic_load_n(&own_count, __ATOMIC_ACQUIRE);
+    for (unsigned i = 0; i < count; i++) {
+        if (strlen(own_files[i]) > length && within(own_files[i], path, length)) return 1;
+    }
+    return 0;
+}
+
 /* What the rules allow on a normalised absolute path for the process pid: a mode, LOOKUP, or SBX_DENY. */
 static unsigned allowed(const struct sbx_policy *policy, const char *path, pid_t pid) {
     if (strncmp(path, "/proc/", 6) == 0) {
@@ -536,7 +634,7 @@ static unsigned allowed(const struct sbx_policy *policy, const char *path, pid_t
         }
     }
     const struct rule *rule = matching_rule(policy, path);
-    if (rule) return rule->mode;
+    if (rule) return is_own_file(path) ? rule->mode & ~(unsigned) SBX_WRITE : rule->mode;
     size_t path_len = strlen(path);
     for (size_t i = 0; i < policy->count; i++) {
         if (within(policy->rules[i].path, path, path_len)) return LOOKUP;
@@ -902,10 +1000,34 @@ static int decide(struct check *c, const char *base, const char *raw, size_t len
         int answer = ask_decider(c->policy, &access);
         if (answer != SBX_KEEP) result = answer > 0 ? -EACCES : answer;
     }
+    /* Nobody can grant this, the decider included. */
+    if (need != LOOKUP && (need & SBX_WRITE) && is_own_file(decided)) result = -EACCES;
     /* A refusal never says whether the path exists; an allowed path that does not resolve says why. */
     if (result == 0 && resolved != 0) result = resolved;
     audit(c, need, result);
     return result;
+}
+
+/*
+ * Whether a rule that allows less than writing lies under path. Moving that
+ * folder away, or putting something else at its name, would let the process
+ * write the protected place under its old name (or the old content under a
+ * new one), so a rename or link that touches it is refused.
+ */
+static int holds_protected(const struct sbx_policy *policy, const char *path) {
+    size_t length = strlen(path);
+    for (size_t i = 0; i < policy->count; i++) {
+        const struct rule *r = &policy->rules[i];
+        if (r->length > length && !(r->mode & SBX_WRITE) && within(r->path, path, length)) return 1;
+    }
+    return holds_own_file(path, length);
+}
+
+/* After decide allowed writing c's path: refused as well when the name itself must stay where it is. */
+static int keep_in_place(const struct check *c) {
+    if (!holds_protected(c->policy, c->real)) return 0;
+    audit(c, SBX_WRITE, -EACCES);
+    return -EACCES;
 }
 
 /*
@@ -1221,9 +1343,11 @@ static void handle_one(const struct sbx_policy *policy, const struct sbx_request
     }
     case SBX_RENAME: {
         error = decide(&c, base, path, request->path_len, SBX_WRITE, 0, 0);
+        if (error == 0) error = keep_in_place(&c);
         if (error != 0) break;
         struct check c2 = c;
         error = decide(&c2, base2, path2, request->path2_len, SBX_WRITE, 0, 1);
+        if (error == 0) error = keep_in_place(&c2);
         if (error != 0) break;
         const char *name, *name2;
         int parent = open_parent(&c, SBX_WRITE, &name);
@@ -1290,6 +1414,7 @@ static void handle_one(const struct sbx_policy *policy, const struct sbx_request
         if (error != 0) break;
         struct check c2 = c;
         error = decide(&c2, base2, path2, request->path2_len, SBX_WRITE, 0, 1);
+        if (error == 0) error = keep_in_place(&c2);
         if (error != 0) break;
         const char *name, *name2;
         int parent = open_parent(&c, SBX_WRITE, &name);
@@ -1308,6 +1433,7 @@ static void handle_one(const struct sbx_policy *policy, const struct sbx_request
         memcpy(target, path2, request->path2_len);
         target[request->path2_len] = '\0';
         error = decide(&c, base, path, request->path_len, SBX_WRITE, 0, 1);
+        if (error == 0) error = keep_in_place(&c);
         if (error != 0) break;
         const char *name;
         int parent = open_parent(&c, SBX_WRITE, &name);
@@ -2969,6 +3095,14 @@ int sbx_broker_prepare(int fd) {
     return setsockopt(fd, SOL_SOCKET, SO_PASSCRED, &on, sizeof(on)) == 0 ? 0 : -errno;
 }
 
+/* The rules in force for this request. Both sets learn the process, so signals work across a switch. */
+static const struct sbx_policy *current_rules(const struct sbx_policy *policy, pid_t pid) {
+    if (!policy->other) return policy;
+    tree_note(policy->tree, pid);
+    tree_note(policy->other->tree, pid);
+    return __atomic_load_n(&policy->use_other, __ATOMIC_ACQUIRE) ? policy->other : policy;
+}
+
 /* Answers fd's requests until the other end closes it. Leaves fd open and the policy to the caller. */
 static void serve_loop(const struct sbx_policy *policy, int fd) {
     struct conn_budget *budget = conn_budget_new();
@@ -3018,8 +3152,8 @@ static void serve_loop(const struct sbx_policy *policy, int fd) {
             }
         }
         if (pid > 0 && !(message.msg_flags & (MSG_TRUNC | MSG_CTRUNC)) && (size_t) n >= sizeof(struct sbx_request)) {
-            serve_request(policy, &incoming.request, incoming.body, (size_t) n - sizeof(struct sbx_request), fds,
-                          fd_count, pid, budget);
+            serve_request(current_rules(policy, pid), &incoming.request, incoming.body,
+                          (size_t) n - sizeof(struct sbx_request), fds, fd_count, pid, budget);
         } else if (fd_count >= 1) {
             /*
              * A message too short to be a request, one whose descriptors or

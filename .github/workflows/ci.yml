@@ -1,8 +1,6 @@
 name: ci
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       source_ref:
@@ -35,12 +33,12 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.source_ref || github.sha }}
+          ref: ${{ inputs.source_ref }}
           persist-credentials: false
       - name: Verify immutable source revision
         shell: bash
         env:
-          EXPECTED_SHA: ${{ github.event_name == 'workflow_dispatch' && inputs.source_sha || github.sha }}
+          EXPECTED_SHA: ${{ inputs.source_sha }}
         run: |
           [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
@@ -57,6 +55,13 @@ jobs:
           # LeakSanitizer stops the world with ptrace, which the lockdown refuses.
           ASAN_OPTIONS: detect_leaks=0
         run: TMPDIR="$RUNNER_TEMP" ./build/sbx_test
+      - name: Switching restrictions on a running program, with both backends
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: |
+          # Ubuntu restricts user namespaces, which the view backend is made of.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          TMPDIR="$RUNNER_TEMP" SBX_REQUIRE_VIEW=1 ./build/sbx_switch_test
       - name: Benchmark (a measurement, not a gate; Droidtop/tracker#791)
         if: matrix.sanitize == 'OFF'
         continue-on-error: true
@@ -69,12 +74,12 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.source_ref || github.sha }}
+          ref: ${{ inputs.source_ref }}
           persist-credentials: false
       - name: Verify immutable source revision
         shell: bash
         env:
-          EXPECTED_SHA: ${{ github.event_name == 'workflow_dispatch' && inputs.source_sha || github.sha }}
+          EXPECTED_SHA: ${{ inputs.source_sha }}
         run: |
           [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
@@ -105,12 +110,12 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.source_ref || github.sha }}
+          ref: ${{ inputs.source_ref }}
           persist-credentials: false
       - name: Verify immutable source revision
         shell: bash
         env:
-          EXPECTED_SHA: ${{ github.event_name == 'workflow_dispatch' && inputs.source_sha || github.sha }}
+          EXPECTED_SHA: ${{ inputs.source_sha }}
         run: |
           [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
@@ -122,6 +127,9 @@ jobs:
           cmake --build build -j
       - name: Test
         run: TMPDIR="$RUNNER_TEMP" ./build/sbx_test
+      - name: Switching restrictions on a running program
+        # Without the system setting changed, as a user finds it: the broker backend alone must work.
+        run: TMPDIR="$RUNNER_TEMP" ./build/sbx_switch_test
       - name: Benchmark (a measurement, not a gate; Droidtop/tracker#791)
         continue-on-error: true
         run: TMPDIR="$RUNNER_TEMP" ./build/sbx_bench 100000
@@ -132,12 +140,12 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.source_ref || github.sha }}
+          ref: ${{ inputs.source_ref }}
           persist-credentials: false
       - name: Verify immutable source revision
         shell: bash
         env:
-          EXPECTED_SHA: ${{ github.event_name == 'workflow_dispatch' && inputs.source_sha || github.sha }}
+          EXPECTED_SHA: ${{ inputs.source_sha }}
         run: |
           [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
@@ -160,18 +168,53 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.source_ref || github.sha }}
+          ref: ${{ inputs.source_ref }}
           persist-credentials: false
       - name: Verify immutable source revision
         shell: bash
         env:
-          EXPECTED_SHA: ${{ github.event_name == 'workflow_dispatch' && inputs.source_sha || github.sha }}
+          EXPECTED_SHA: ${{ inputs.source_sha }}
         run: |
           [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
       - name: Build with the NDK
         run: |
           cmake -S . -B build             -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake"             -DANDROID_ABI=${{ matrix.abi }} -DANDROID_PLATFORM=android-26
+          cmake --build build -j
+
+  enginehost:
+    # EngineHost compiles this library from source as part of its app, so a change here must not break that.
+    name: builds inside EngineHost
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        abi: [arm64-v8a, x86_64]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: Enginehost-project/enginehost
+          ref: d4569d61a9b3853be63a8af3e584c9d32a856cf5
+          submodules: recursive
+          persist-credentials: false
+          path: enginehost
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.source_ref }}
+          persist-credentials: false
+          path: enginehost/vendor/sandbox
+      - name: Verify both consumer and library revisions
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ inputs.source_sha }}
+        run: |
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git -C enginehost rev-parse HEAD)" = d4569d61a9b3853be63a8af3e584c9d32a856cf5
+          test "$(git -C enginehost/vendor/sandbox rev-parse HEAD)" = "$EXPECTED_SHA"
+      - name: Build EngineHost's native library
+        run: |
+          cmake -S enginehost/app/src/main/cpp -B build \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=${{ matrix.abi }} -DANDROID_PLATFORM=android-26
           cmake --build build -j
 
   android-emulator:
@@ -183,12 +226,12 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.source_ref || github.sha }}
+          ref: ${{ inputs.source_ref }}
           persist-credentials: false
       - name: Verify immutable source revision
         shell: bash
         env:
-          EXPECTED_SHA: ${{ github.event_name == 'workflow_dispatch' && inputs.source_sha || github.sha }}
+          EXPECTED_SHA: ${{ inputs.source_sha }}
         run: |
           [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
@@ -196,7 +239,7 @@ jobs:
         run: |
           cmake -S . -B build             -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake"             -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=android-26
           cmake --build build -j
-          cp build/sbx_test build/sbx_bench build/gpu_probe build/libsbx_child.so build/sbx-exec .
+          cp build/sbx_test build/sbx_switch_test build/sbx_bench build/gpu_probe build/libsbx_child.so build/sbx-exec .
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -212,81 +255,15 @@ jobs:
           emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
           # The GPU probe is a measurement, not a gate: its output is the answer (see tests/android/gpu_probe.c).
           script: |
-            adb push sbx_test sbx_bench gpu_probe libsbx_child.so sbx-exec /data/local/tmp/
+            adb push sbx_test sbx_switch_test sbx_bench gpu_probe libsbx_child.so sbx-exec /data/local/tmp/
             adb shell 'uname -a; cat /proc/sys/kernel/seccomp/actions_avail; cd /data/local/tmp && chmod 755 sbx_test gpu_probe sbx-exec && TMPDIR=/data/local/tmp ./sbx_test; echo "exit=$?"' | tee result.txt
             # A test process that dies by a signal leaves its reason here (debuggerd, seccomp audit).
             adb logcat -d | grep -iE 'sbx_test|sbx-exec|F DEBUG|type=1326' | tail -60 || true
+            adb shell 'cd /data/local/tmp && chmod 755 sbx_switch_test && TMPDIR=/data/local/tmp ./sbx_switch_test; echo "switch_exit=$?"' | tee switch.txt
             adb logcat -c || true
             adb shell 'cd /data/local/tmp && ./gpu_probe; echo "probe_exit=$?"' || true
             adb shell 'cd /data/local/tmp && ./gpu_probe --no-seal; echo "probe_exit=$?"' || true
             # The cost of confinement (Droidtop/tracker#791): a measurement, not a gate.
             adb shell 'cd /data/local/tmp && chmod 755 sbx_bench && TMPDIR=/data/local/tmp ./sbx_bench 20000' || true
             adb logcat -d | grep -iE 'gpu_probe|binder|gralloc|mapper|F DEBUG|F libc|seccomp|avc' | tail -60 || true
-            grep -q '^exit=0' result.txt
-
-  probe-binaries:
-    # The test and the GPU probe for both ABIs, as a rolling prerelease, so a rig or a console
-    # window can run them with adb without building anything (see docs/design.md, "Testing").
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-    needs: [android-build]
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build both ABIs
-        run: |
-          for abi in arm64-v8a x86_64; do
-            cmake -S . -B "build-$abi" \
-              -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake" \
-              -DANDROID_ABI=$abi -DANDROID_PLATFORM=android-26
-            cmake --build "build-$abi" -j
-            cp "build-$abi/sbx_test" "sbx_test-$abi"
-            cp "build-$abi/sbx_bench" "sbx_bench-$abi"
-            cp "build-$abi/gpu_probe" "gpu_probe-$abi"
-            mkdir -p "child-$abi" && cp "build-$abi/libsbx_child.so" "child-$abi/libsbx_child.so"
-            (cd "child-$abi" && zip -q "../libsbx_child-$abi.zip" libsbx_child.so)
-          done
-      - name: Publish
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release view probe-latest >/dev/null 2>&1 || \
-            gh release create probe-latest --prerelease --title "Test and GPU probe binaries (rolling)" \
-              --notes "Built from main by CI. Rebuilt on every push; see the commit in the asset upload time."
-          gh release upload probe-latest sbx_test-* sbx_bench-* gpu_probe-* libsbx_child-*.zip --clobber
-          gh release edit probe-latest --notes "Built from ${GITHUB_SHA} by CI run ${GITHUB_RUN_ID}."
-
-  release:
-    # A tagged release for each version in CMakeLists.txt, made once, after every test job passed on
-    # main. Consumers pin the tag (Droidtop/tracker#584). The notes are the README's entry for it.
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-    needs: [linux, linux-arm64, windows, android-build, android-emulator]
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-      - name: Release the version if it has no tag yet
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          version=$(sed -n 's/^project(fibrewall VERSION \([0-9.]*\) .*/\1/p' CMakeLists.txt)
-          test -n "$version" || { echo "no version in CMakeLists.txt"; exit 1; }
-          grep -q "^#define SBX_VERSION \"$version\"" include/sbx.h || { echo "sbx.h's SBX_VERSION is not $version"; exit 1; }
-          if gh release view "v$version" >/dev/null 2>&1; then
-            echo "v$version is released already"
-            exit 0
-          fi
-          awk -v head="- **v$version**" '
-            index($0, head) == 1 { on = 1; print; next }
-            on && (/^- \*\*v/ || /^#/) { exit }
-            on { print }' README.md > notes.md
-          test -s notes.md || { echo "README.md has no entry for v$version"; exit 1; }
-          printf '\nBuilt and tested by CI run %s.\n' "$GITHUB_RUN_ID" >> notes.md
-          # A tag made by hand (the coordinator tags on request) is released as it stands, never moved.
-          if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
-            gh release create "v$version" --verify-tag --title "Fibrewall $version" --notes-file notes.md
-          else
-            gh release create "v$version" --target "$GITHUB_SHA" --title "Fibrewall $version" --notes-file notes.md
-          fi
+            grep -q '^exit=0' result.txt && grep -q '^switch_exit=0' switch.txt
