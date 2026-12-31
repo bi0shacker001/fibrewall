@@ -1,6 +1,8 @@
 name: ci
 
 on:
+  push:
+    branches: [develop, stable, testing, unstable]
   workflow_dispatch:
     inputs:
       source_ref:
@@ -12,6 +14,10 @@ on:
         description: Expected full source commit SHA
         type: string
         required: true
+      publish_stable:
+        description: Explicitly publish a tested stable channel revision
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -33,12 +39,12 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ inputs.source_ref }}
+          ref: ${{ inputs.source_ref || github.sha }}
           persist-credentials: false
       - name: Verify immutable source revision
         shell: bash
         env:
-          EXPECTED_SHA: ${{ inputs.source_sha }}
+          EXPECTED_SHA: ${{ inputs.source_sha || github.sha }}
         run: |
           [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
@@ -74,12 +80,12 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ inputs.source_ref }}
+          ref: ${{ inputs.source_ref || github.sha }}
           persist-credentials: false
       - name: Verify immutable source revision
         shell: bash
         env:
-          EXPECTED_SHA: ${{ inputs.source_sha }}
+          EXPECTED_SHA: ${{ inputs.source_sha || github.sha }}
         run: |
           [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
@@ -110,12 +116,12 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ inputs.source_ref }}
+          ref: ${{ inputs.source_ref || github.sha }}
           persist-credentials: false
       - name: Verify immutable source revision
         shell: bash
         env:
-          EXPECTED_SHA: ${{ inputs.source_sha }}
+          EXPECTED_SHA: ${{ inputs.source_sha || github.sha }}
         run: |
           [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
@@ -140,12 +146,12 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ inputs.source_ref }}
+          ref: ${{ inputs.source_ref || github.sha }}
           persist-credentials: false
       - name: Verify immutable source revision
         shell: bash
         env:
-          EXPECTED_SHA: ${{ inputs.source_sha }}
+          EXPECTED_SHA: ${{ inputs.source_sha || github.sha }}
         run: |
           [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
@@ -168,12 +174,12 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ inputs.source_ref }}
+          ref: ${{ inputs.source_ref || github.sha }}
           persist-credentials: false
       - name: Verify immutable source revision
         shell: bash
         env:
-          EXPECTED_SHA: ${{ inputs.source_sha }}
+          EXPECTED_SHA: ${{ inputs.source_sha || github.sha }}
         run: |
           [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
@@ -199,13 +205,13 @@ jobs:
           path: enginehost
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ inputs.source_ref }}
+          ref: ${{ inputs.source_ref || github.sha }}
           persist-credentials: false
           path: enginehost/vendor/sandbox
       - name: Verify both consumer and library revisions
         shell: bash
         env:
-          EXPECTED_SHA: ${{ inputs.source_sha }}
+          EXPECTED_SHA: ${{ inputs.source_sha || github.sha }}
         run: |
           [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$(git -C enginehost rev-parse HEAD)" = d4569d61a9b3853be63a8af3e584c9d32a856cf5
@@ -226,12 +232,12 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ inputs.source_ref }}
+          ref: ${{ inputs.source_ref || github.sha }}
           persist-credentials: false
       - name: Verify immutable source revision
         shell: bash
         env:
-          EXPECTED_SHA: ${{ inputs.source_sha }}
+          EXPECTED_SHA: ${{ inputs.source_sha || github.sha }}
         run: |
           [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
@@ -267,3 +273,54 @@ jobs:
             adb shell 'cd /data/local/tmp && chmod 755 sbx_bench && TMPDIR=/data/local/tmp ./sbx_bench 20000' || true
             adb logcat -d | grep -iE 'gpu_probe|binder|gralloc|mapper|F DEBUG|F libc|seccomp|avc' | tail -60 || true
             grep -q '^exit=0' result.txt && grep -q '^switch_exit=0' switch.txt
+
+  release-policy:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: bash scripts/test-release-tag.sh
+
+  release:
+    # The source is always the exact approved branch event, never develop.
+    if: ${{ github.repository == 'bi0shacker001/fibrewall' && ((github.ref == 'refs/heads/stable' && github.event_name == 'workflow_dispatch' && inputs.publish_stable) || ((github.ref == 'refs/heads/testing' || github.ref == 'refs/heads/unstable') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch'))) && (github.event_name != 'workflow_dispatch' || inputs.source_sha == github.sha) }}
+    needs: [linux, fuzz, linux-arm64, windows, android-build, enginehost, android-emulator, release-policy]
+    runs-on: ubuntu-24.04
+    concurrency: fibrewall-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Publish the exact qualified channel tip
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ github.ref_name }}
+          TARGET: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          tag=$(bash scripts/release-tag.sh "$CHANNEL" "$TARGET")
+          version=$(sed -n 's/^project(fibrewall VERSION \([0-9.]*\) .*/\1/p' CMakeLists.txt)
+          tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$CHANNEL" --jq .object.sha)
+          test "$tip" = "$TARGET"
+          awk -v head="- **v$version**" '
+            index($0, head) == 1 { on = 1; print; next }
+            on && (/^- \*\*v/ || /^#/) { exit }
+            on { print }' README.md > notes.md
+          test -s notes.md
+          printf '\nChannel: %s. Exact source: %s. Qualified run: %s.\n' "$CHANNEL" "$TARGET" "$GITHUB_RUN_ID" >> notes.md
+          existing=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" | jq -r --arg ref "refs/tags/$tag" '.[] | select(.ref == $ref) | .object.sha')
+          if [[ -n "$existing" ]]; then
+            test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$TARGET"
+          else
+            git -c credential.https://github.com.helper='!gh auth git-credential' push origin "$TARGET:refs/tags/$tag"
+            test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$TARGET"
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then exit 0; fi
+          if [[ "$CHANNEL" == stable ]]; then mode=(--latest); else mode=(--prerelease --latest=false); fi
+          gh release create "$tag" --verify-tag "${mode[@]}" --title "Fibrewall ${tag#v}" --notes-file notes.md
