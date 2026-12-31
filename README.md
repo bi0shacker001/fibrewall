@@ -74,6 +74,12 @@ Not built yet:
 
 ### Releases
 
+- **v0.7.1** (2026-12-31): correct contract evidence reporting and distinguish
+  planned, applied, failed, and advisory learning stages; preserve the existing
+  report prefix for callers built against v0.7.0. Add a versioned policy/evidence
+  evaluator, reject incomplete or contradictory guarantees, and harden network
+  rule parsing and the brokered `fchmodat2` fallback. Existing entry points and
+  stable tags remain unchanged.
 - **v0.7.0** (2026-12-12): restrictions that go on and off while the program
   runs (`include/sbx_switch.h`). A program starts confined with only chosen
   paths protected and hidden, and the host turns further restrictions on and off.

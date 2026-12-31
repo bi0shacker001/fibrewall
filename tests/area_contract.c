@@ -77,6 +77,28 @@ static int contract_check(void) {
            "contract: the host uid and kernel surface are residual");
     EXPECT(r.backend[0] != '\0' && r.backend_version != 0, "contract: the backend is named and versioned");
 
+    /* The public v0.7.0 report ended at reason; a binary built against that
+     * header must not need a larger allocation to negotiate with this library. */
+    struct legacy_report_v070 {
+        uint32_t size;
+        uint64_t effective, unavailable, residual, blocking;
+        char backend[32];
+        uint32_t backend_version;
+        uint8_t policy_digest[32];
+        int launch_result;
+        char reason[128];
+    };
+    struct {
+        struct legacy_report_v070 report;
+        uint64_t canary;
+    } legacy = {.report = {.size = sizeof(struct legacy_report_v070)},
+                .canary = UINT64_C(0xdecafbad12345678)};
+    EXPECT(sbx_negotiate(NULL, &base, NULL, (struct sbx_report *)(void *)&legacy.report) == 0 &&
+               (legacy.report.effective & want) == want &&
+               legacy.report.backend_version != 0 &&
+               legacy.canary == UINT64_C(0xdecafbad12345678),
+           "contract: v0.7.0 report ABI remains usable without overwriting caller memory");
+
     memset(&req, 0, sizeof(req));
     req.size = sizeof(req);
     req.required = SBX_G_NET_NONE;
